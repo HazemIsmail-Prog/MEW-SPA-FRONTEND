@@ -1,0 +1,186 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'Sultan Normal';
+  src: url('./assets/fonts/Sultan3-Regular.otf') format('opentype');
+  font-weight: normal;
+  font-style: normal;
+  /* Arabic (and everything non-ASCII); ASCII digits/Latin/punctuation
+     are served by the Cairo face below — Sultan's own Latin/digit
+     glyphs render strangely. */
+  unicode-range: U+0080-FFFF;
+}
+
+@font-face {
+  font-family: 'Sultan Bold';
+  /* True Sultan Bold: the original legacy Sultan Bold glyphs rebuilt
+     with a Unicode cmap + GSUB init/medi/fina shaping transplanted from
+     Sultan3-Regular. Western digits/punctuation and vowels (absent from
+     the legacy font) are copied from Sultan3-Regular. */
+  src: url('./assets/fonts/Sultan-Bold.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  unicode-range: U+0080-FFFF;
+}
+
+/* Clean ASCII digits/Latin/punctuation for the Sultan families. */
+@font-face {
+  font-family: 'Sultan Normal';
+  src: url('./assets/fonts/Cairo-Regular.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  unicode-range: U+0020-007E;
+}
+
+@font-face {
+  font-family: 'Sultan Bold';
+  src: url('./assets/fonts/Cairo-Bold.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  unicode-range: U+0020-007E;
+}
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: #f6f9fa;
+  --foreground: #14242c;
+  --card: #ffffff;
+  --card-foreground: #14242c;
+  --popover: #ffffff;
+  --popover-foreground: #14242c;
+  --primary: #427d9d;
+  --primary-foreground: #ffffff;
+  --secondary: #edf3f6;
+  --secondary-foreground: #29414d;
+  --muted: #edf3f6;
+  --muted-foreground: #5f7684;
+  --accent: #e3eff4;
+  --accent-foreground: #29414d;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #d8e4ea;
+  --input: #d8e4ea;
+  --ring: #427d9d;
+  --radius: 0.625rem;
+  --sidebar: #0f2b3a;
+  --sidebar-foreground: #dcebf2;
+  --sidebar-primary: #5ea3c4;
+  --sidebar-accent: #1b4157;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1e465e;
+}
+
+.dark {
+  --background: #0b1418;
+  --foreground: #e6f0f3;
+  --card: #122028;
+  --card-foreground: #e6f0f3;
+  --popover: #122028;
+  --popover-foreground: #e6f0f3;
+  --primary: #5ea3c4;
+  --primary-foreground: #08222f;
+  --secondary: #1a2f3a;
+  --secondary-foreground: #d7e8ef;
+  --muted: #1a2f3a;
+  --muted-foreground: #93aebc;
+  --accent: #23404f;
+  --accent-foreground: #ffffff;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: #23404f;
+  --input: #23404f;
+  --ring: #5ea3c4;
+  --sidebar: #08181f;
+  --sidebar-foreground: #c9dde6;
+  --sidebar-primary: #5ea3c4;
+  --sidebar-accent: #14303f;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #14303f;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --font-sans: "Cairo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body {
+    max-width: 100%;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    overflow-x: clip;
+  }
+
+  img,
+  video {
+    max-width: 100%;
+    height: auto;
+  }
+
+  /* Native date inputs: keep segment order and picker icon alignment
+     consistent (LTR layout inside an RTL page, English dd/mm/yyyy). */
+  input[type="date"] {
+    direction: ltr;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+  }
+
+  .dark input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+    opacity: 0.7;
+  }
+}
+
+/* Card collapse/expand height animation (margin-top compensates the grid gap) */
+.collapsible {
+  overflow: hidden;
+  transition:
+    height 0.3s ease,
+    opacity 0.3s ease,
+    margin-top 0.3s ease;
+}
+
+@media print {
+  body {
+    background: #ffffff;
+  }
+}
