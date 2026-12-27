@@ -13,10 +13,11 @@ import { api, errorMessage, fieldErrors } from '@/lib/api'
 import { cn, formatDate, kuwaitTodayKey } from '@/lib/utils'
 import type { Single, StepItem } from '@/types/api'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   correspondenceId: number
   canManage: boolean
-}>()
+  compact?: boolean
+}>(), { compact: false })
 
 const queryClient = useQueryClient()
 
@@ -139,7 +140,7 @@ function onDrop(target: StepItem): void {
 </script>
 
 <template>
-  <section class="space-y-3">
+  <section class="@container space-y-3" :class="compact && 'text-sm'">
     <h3 class="font-semibold">إجراءات المتابعة</h3>
 
     <div v-if="isPending" class="space-y-2">
@@ -170,15 +171,15 @@ function onDrop(target: StepItem): void {
       >
         <GripVertical
           v-if="canManage"
-          class="mt-1 hidden size-4 shrink-0 cursor-grab text-muted-foreground sm:block"
+          class="mt-1 hidden size-4 shrink-0 cursor-grab text-muted-foreground @lg:block"
           @pointerdown="dragHandleId = step.id"
           @pointerup="dragHandleId = null"
         />
         <template v-if="editingId === step.id">
           <div class="flex min-w-0 flex-1 flex-col gap-2">
-            <Textarea v-model="editingText" />
+            <Textarea v-model="editingText" :class="compact ? 'max-h-32 overflow-y-auto' : ''" />
             <div class="flex flex-wrap items-center gap-2">
-              <Input v-model="editingDate" type="date" class="w-40 sm:w-44" aria-label="تاريخ الإجراء" />
+              <Input v-model="editingDate" type="date" class="w-40 @md:w-44" aria-label="تاريخ الإجراء" />
               <Button type="button" variant="outline" size="sm" @click="editingDate = kuwaitTodayKey()">
                 <CalendarDays class="size-4" />
                 اليوم
@@ -192,7 +193,7 @@ function onDrop(target: StepItem): void {
         </template>
 
         <template v-else>
-          <div class="flex w-full min-w-0 items-start gap-2 pb-1 sm:w-auto sm:flex-1 sm:pb-0">
+          <div class="flex w-full min-w-0 items-start gap-2 pb-1 @md:w-auto @md:flex-1 @md:pb-0">
             <input
               type="checkbox"
               class="mt-1 size-4 shrink-0 accent-primary"
@@ -209,20 +210,20 @@ function onDrop(target: StepItem): void {
               >
                 {{ step.action }}
               </span>
-              <span v-if="step.date" class="mt-0.5 block text-xs text-muted-foreground">
+              <span v-if="step.date" class="mt-0.5 block text-muted-foreground" :class="compact ? 'text-[11px]' : 'text-xs'">
                 {{ formatDate(step.date) }}
               </span>
             </span>
           </div>
 
-          <div v-if="canManage" class="flex w-full shrink-0 items-center justify-end gap-0.5 sm:w-auto">
-            <Button variant="ghost" size="icon" class="size-8 sm:size-9" aria-label="نقل للأعلى" :disabled="index === 0" @click="moveStep(step, -1)">
+          <div v-if="canManage" class="flex w-full shrink-0 items-center justify-end gap-0.5 @md:w-auto">
+            <Button variant="ghost" size="icon" class="size-8 @md:size-9" aria-label="نقل للأعلى" :disabled="index === 0" @click="moveStep(step, -1)">
               <ArrowUp class="size-4" />
             </Button>
             <Button
               variant="ghost"
               size="icon"
-              class="size-8 sm:size-9"
+              class="size-8 @md:size-9"
               aria-label="نقل للأسفل"
               :disabled="index === (steps?.length ?? 0) - 1"
               @click="moveStep(step, 1)"
@@ -232,13 +233,13 @@ function onDrop(target: StepItem): void {
             <Button
               variant="ghost"
               size="icon"
-              class="size-8 sm:size-9"
+              class="size-8 @md:size-9"
               aria-label="تعديل الإجراء"
               @click="editingId = step.id; editingText = step.action; editingDate = step.date ?? ''; editErrors = {}"
             >
               <Pencil class="size-4" />
             </Button>
-            <Button variant="ghost" size="icon" class="size-8 sm:size-9" aria-label="حذف الإجراء" @click="deleting = step">
+            <Button variant="ghost" size="icon" class="size-8 @md:size-9" aria-label="حذف الإجراء" @click="deleting = step">
               <Trash2 class="size-4 text-destructive" />
             </Button>
           </div>
@@ -249,11 +250,11 @@ function onDrop(target: StepItem): void {
     <form v-if="canManage" class="space-y-2" @submit.prevent="addMutation.mutate()">
       <Textarea
         v-model="newAction"
-       
+        :class="compact ? 'max-h-32 overflow-y-auto' : ''"
         placeholder="أضف إجراء متابعة جديد…"
       />
       <div class="flex flex-wrap items-center gap-2">
-        <Input v-model="newDate" type="date" class="w-40 sm:w-44" aria-label="تاريخ الإجراء (اختياري)" />
+        <Input v-model="newDate" type="date" class="w-40 @md:w-44" aria-label="تاريخ الإجراء (اختياري)" />
         <Button type="button" variant="outline" size="sm" @click="newDate = kuwaitTodayKey()">
           <CalendarDays class="size-4" />
           اليوم

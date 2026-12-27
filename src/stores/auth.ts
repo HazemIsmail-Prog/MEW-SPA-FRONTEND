@@ -82,6 +82,10 @@ export const useAuthStore = defineStore('auth', () => {
     return required.some((name) => user.value?.permissions?.includes(name) ?? false)
   }
 
+  // Lets components re-read permissions after the auth user changes
+  // (impersonation, party switch, logout/login).
+
+
   return {
     user,
     initialized,

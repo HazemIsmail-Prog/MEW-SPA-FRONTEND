@@ -5,7 +5,6 @@ import { toast } from 'vue-sonner'
 import FieldError from '@/components/common/FieldError.vue'
 import MultiSelect from '@/components/common/MultiSelect.vue'
 import Button from '@/components/ui/button/Button.vue'
-import Dialog from '@/components/ui/dialog/Dialog.vue'
 import Input from '@/components/ui/input/Input.vue'
 import Label from '@/components/ui/label/Label.vue'
 import PartySelect from '@/components/common/PartySelect.vue'
@@ -16,30 +15,33 @@ import { useProjectOptions, usePartyOptions, useTagOptions, useUserOptions } fro
 import { useAuthStore } from '@/stores/auth'
 import type { CorrespondenceItem, Single } from '@/types/api'
 
-const open = defineModel<boolean>('open', { default: false })
+const props = withDefaults(
+  defineProps<{
+    correspondence: CorrespondenceItem | null
+    initialParents?: { id: number; title: string }[] | null
+    initialType?: 'incoming' | 'outgoing'
+    initialCreateDefaults?: {
+      project_ids: number[]
+      title: string
+      from_id: number | null
+      to_id: number | null
+      tag_ids: number[]
+      ref_no?: string | null
+      party_ref_no?: string | null
+      ref_date?: string | null
+      party_ref_date?: string | null
+      content?: string | null
+      notes?: string | null
+      follow_ids?: number[]
+      alert_after?: number
+    }
+    compact?: boolean
+    showCancel?: boolean
+  }>(),
+  { initialParents: null, compact: false, showCancel: true },
+)
 
-const props = defineProps<{
-  correspondence: CorrespondenceItem | null
-  initialParents?: { id: number; title: string }[] | null
-  initialType?: 'incoming' | 'outgoing'
-  initialCreateDefaults?: {
-    project_ids: number[]
-    title: string
-    from_id: number | null
-    to_id: number | null
-    tag_ids: number[]
-    ref_no?: string | null
-    party_ref_no?: string | null
-    ref_date?: string | null
-    party_ref_date?: string | null
-    content?: string | null
-    notes?: string | null
-    follow_ids?: number[]
-    alert_after?: number
-  }
-}>()
-
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: []; cancel: [] }>()
 
 const auth = useAuthStore()
 const queryClient = useQueryClient()
@@ -98,41 +100,41 @@ function partyLabel(id: string | undefined): string | undefined {
 }
 
 function initializeForm(correspondence: CorrespondenceItem | null): void {
-    errors.value = {}
-    if (correspondence) {
-      form.project_ids = [...correspondence.project_ids]
-      form.type = correspondence.type
-      form.from_id = correspondence.from_id ? String(correspondence.from_id) : undefined
-      form.to_id = correspondence.to_id ? String(correspondence.to_id) : undefined
-      form.title = correspondence.title
-      form.ref_no = correspondence.ref_no ?? ''
-      form.party_ref_no = correspondence.party_ref_no ?? ''
-      form.alert_after = correspondence.alert_after
-      form.content = correspondence.content ?? ''
-      form.notes = correspondence.notes ?? ''
-      form.ref_date = correspondence.ref_date ?? ''
-      form.party_ref_date = correspondence.party_ref_date ?? ''
-      form.created_at = toKuwaitDateTimeLocal(correspondence.created_at)
-      form.follow_ids = [...correspondence.follow_ids]
-      form.tag_ids = [...correspondence.tag_ids]
-    } else {
-      const defaults = props.initialCreateDefaults
-      form.project_ids = [...(defaults?.project_ids ?? [])]
-      form.type = props.initialType ?? 'incoming'
-      form.from_id = defaults?.from_id ? String(defaults.from_id) : undefined
-      form.to_id = defaults?.to_id ? String(defaults.to_id) : undefined
-      form.title = defaults?.title ?? ''
-      form.ref_no = defaults?.ref_no ?? ''
-      form.party_ref_no = defaults?.party_ref_no ?? ''
-      form.alert_after = defaults?.alert_after ?? 7
-      form.content = defaults?.content ?? ''
-      form.notes = defaults?.notes ?? ''
-      form.ref_date = defaults?.ref_date ?? ''
-      form.party_ref_date = defaults?.party_ref_date ?? ''
-      form.created_at = ''
-      form.follow_ids = [...(defaults?.follow_ids ?? [])]
-      form.tag_ids = [...(defaults?.tag_ids ?? [])]
-    }
+  errors.value = {}
+  if (correspondence) {
+    form.project_ids = [...correspondence.project_ids]
+    form.type = correspondence.type
+    form.from_id = correspondence.from_id ? String(correspondence.from_id) : undefined
+    form.to_id = correspondence.to_id ? String(correspondence.to_id) : undefined
+    form.title = correspondence.title
+    form.ref_no = correspondence.ref_no ?? ''
+    form.party_ref_no = correspondence.party_ref_no ?? ''
+    form.alert_after = correspondence.alert_after
+    form.content = correspondence.content ?? ''
+    form.notes = correspondence.notes ?? ''
+    form.ref_date = correspondence.ref_date ?? ''
+    form.party_ref_date = correspondence.party_ref_date ?? ''
+    form.created_at = toKuwaitDateTimeLocal(correspondence.created_at)
+    form.follow_ids = [...correspondence.follow_ids]
+    form.tag_ids = [...correspondence.tag_ids]
+  } else {
+    const defaults = props.initialCreateDefaults
+    form.project_ids = [...(defaults?.project_ids ?? [])]
+    form.type = props.initialType ?? 'incoming'
+    form.from_id = defaults?.from_id ? String(defaults.from_id) : undefined
+    form.to_id = defaults?.to_id ? String(defaults.to_id) : undefined
+    form.title = defaults?.title ?? ''
+    form.ref_no = defaults?.ref_no ?? ''
+    form.party_ref_no = defaults?.party_ref_no ?? ''
+    form.alert_after = defaults?.alert_after ?? 7
+    form.content = defaults?.content ?? ''
+    form.notes = defaults?.notes ?? ''
+    form.ref_date = defaults?.ref_date ?? ''
+    form.party_ref_date = defaults?.party_ref_date ?? ''
+    form.created_at = ''
+    form.follow_ids = [...(defaults?.follow_ids ?? [])]
+    form.tag_ids = [...(defaults?.tag_ids ?? [])]
+  }
 }
 
 watch(
@@ -140,10 +142,6 @@ watch(
   (correspondence) => initializeForm(correspondence),
   { immediate: true },
 )
-
-watch(open, (isOpen) => {
-  if (isOpen) initializeForm(props.correspondence)
-})
 
 function payload() {
   const fromId = form.type === 'outgoing' ? ownPartyId.value : form.from_id
@@ -179,7 +177,6 @@ const saveMutation = useMutation({
   },
   onSuccess: () => {
     toast.success(props.correspondence ? 'تم تحديث المراسلة' : 'تم إنشاء المراسلة')
-    open.value = false
     void queryClient.invalidateQueries({ queryKey: ['correspondences'] })
     emit('saved')
   },
@@ -191,14 +188,12 @@ const saveMutation = useMutation({
 </script>
 
 <template>
-  <Dialog
-    v-model:open="open"
-    :title="`${correspondence ? 'تعديل مراسلة' : 'مراسلة جديدة'} ${form.type === 'incoming' ? 'واردة' : 'صادرة'}`"
-    content-class="flex max-w-3xl flex-col overflow-hidden"
-  >
-    <form class="flex min-h-0 flex-1 flex-col gap-4" @submit.prevent="saveMutation.mutate()">
-      <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto pe-1 sm:grid-cols-2">
-      <div class="space-y-2 sm:col-span-2">
+  <form class="flex min-h-0 flex-1 flex-col gap-4" @submit.prevent="saveMutation.mutate()">
+    <div
+      class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto pe-1"
+      :class="compact ? '' : 'sm:grid-cols-2'"
+    >
+      <div class="space-y-2" :class="compact ? '' : 'sm:col-span-2'">
         <Label>المشاريع</Label>
         <MultiSelect
           v-model="form.project_ids"
@@ -208,23 +203,23 @@ const saveMutation = useMutation({
         <FieldError :message="errors.project_ids?.[0]" />
       </div>
 
-      <div v-if="form.type === 'incoming'" class="space-y-2 sm:col-span-2">
+      <div v-if="form.type === 'incoming'" class="space-y-2" :class="compact ? '' : 'sm:col-span-2'">
         <Label>من جهة</Label>
         <PartySelect v-model="form.from_id" :selected-label="partyLabel(form.from_id)" :exclude-id="auth.user?.party_id ?? undefined" placeholder="اختر الجهة المرسلة" />
         <FieldError :message="errors.from_id?.[0]" />
       </div>
-      <div v-else class="space-y-2 sm:col-span-2">
+      <div v-else class="space-y-2" :class="compact ? '' : 'sm:col-span-2'">
         <Label>إلى جهة</Label>
         <PartySelect v-model="form.to_id" :selected-label="partyLabel(form.to_id)" :exclude-id="auth.user?.party_id ?? undefined" placeholder="اختر الجهة المستلمة" />
         <FieldError :message="errors.to_id?.[0]" />
       </div>
 
-      <div class="space-y-2 sm:col-span-2">
+      <div class="space-y-2" :class="compact ? '' : 'sm:col-span-2'">
         <Label for="doc-title">الموضوع</Label>
-        <Textarea id="doc-title" v-model="form.title" />
+        <Textarea id="doc-title" v-model="form.title" :class="compact ? 'max-h-32 overflow-y-auto' : ''" />
         <FieldError :message="errors.subject?.[0]" />
       </div>
-      <div class="space-y-2 sm:col-span-2 border-t pt-4">
+      <div class="space-y-2 border-t pt-4" :class="compact ? '' : 'sm:col-span-2'">
         <h4 class="text-sm font-semibold text-muted-foreground">المراجع والتواريخ</h4>
       </div>
 
@@ -258,7 +253,7 @@ const saveMutation = useMutation({
         <Input id="doc-created-at" v-model="form.created_at" type="datetime-local" />
         <FieldError :message="errors.created_at?.[0]" />
       </div>
-      <div class="space-y-2 sm:col-span-2 border-t pt-4">
+      <div class="space-y-2 border-t pt-4" :class="compact ? '' : 'sm:col-span-2'">
         <h4 class="text-sm font-semibold text-muted-foreground">التصنيف والمتابعة</h4>
       </div>
 
@@ -281,29 +276,28 @@ const saveMutation = useMutation({
         <FieldError :message="errors.tag_ids?.[0]" />
       </div>
 
-      <div class="space-y-2 sm:col-span-2 border-t pt-4">
+      <div class="space-y-2 border-t pt-4" :class="compact ? '' : 'sm:col-span-2'">
         <h4 class="text-sm font-semibold text-muted-foreground">المحتوى والملاحظات</h4>
       </div>
 
       <div class="space-y-2">
         <Label for="doc-content">المحتوى</Label>
-        <Textarea id="doc-content" v-model="form.content" />
+        <Textarea id="doc-content" v-model="form.content" :class="compact ? 'max-h-32 overflow-y-auto' : ''" />
         <FieldError :message="errors.content?.[0]" />
       </div>
       <div class="space-y-2">
         <Label for="doc-notes">ملاحظات</Label>
-        <Textarea id="doc-notes" v-model="form.notes" />
+        <Textarea id="doc-notes" v-model="form.notes" :class="compact ? 'max-h-32 overflow-y-auto' : ''" />
         <FieldError :message="errors.notes?.[0]" />
       </div>
 
-      </div>
+    </div>
 
-      <div class="flex shrink-0 items-center justify-end gap-2 border-t pt-4">
-        <Button type="button" variant="outline" @click="open = false">إلغاء</Button>
-        <Button type="submit" :disabled="saveMutation.isPending.value">
-          {{ correspondence ? 'حفظ التعديلات' : 'إنشاء المراسلة' }}
-        </Button>
-      </div>
-    </form>
-  </Dialog>
+    <div class="flex shrink-0 items-center justify-end gap-2 border-t pt-4">
+      <Button v-if="showCancel" type="button" variant="outline" @click="emit('cancel')">إلغاء</Button>
+      <Button type="submit" :disabled="saveMutation.isPending.value">
+        {{ correspondence ? 'حفظ التعديلات' : 'إنشاء المراسلة' }}
+      </Button>
+    </div>
+  </form>
 </template>

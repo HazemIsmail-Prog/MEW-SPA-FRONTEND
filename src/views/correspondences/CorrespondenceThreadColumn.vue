@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import { useInfiniteQuery } from '@tanstack/vue-query'
-import { AlertTriangle, ChevronLeft, Eye, Link2, Search } from 'lucide-vue-next'
+import { AlertTriangle, ChevronLeft, Link2, Search } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
 import InfiniteScrollSentinel from '@/components/common/InfiniteScrollSentinel.vue'
 import Badge from '@/components/ui/badge/Badge.vue'
-import { buttonVariants } from '@/components/ui/button/buttonVariants'
 import Input from '@/components/ui/input/Input.vue'
 import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
-import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import { api } from '@/lib/api'
 import { debounce, formatDate } from '@/lib/utils'
 import type { CorrespondenceItem, Paginated } from '@/types/api'
@@ -150,17 +147,6 @@ function partyName(correspondence: CorrespondenceItem): string | null {
           </span>
         </button>
 
-        <Tooltip text="التفاصيل">
-          <RouterLink
-            :to="{ name: 'correspondence-details', params: { id: correspondence.id } }"
-            target="_blank"
-            rel="noopener"
-            :class="buttonVariants({ variant: 'outline', size: 'icon' })"
-            aria-label="التفاصيل"
-          >
-            <Eye class="size-4" />
-          </RouterLink>
-        </Tooltip>
       </div>
 
       <InfiniteScrollSentinel

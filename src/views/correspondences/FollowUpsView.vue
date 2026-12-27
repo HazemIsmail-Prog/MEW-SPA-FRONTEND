@@ -1,21 +1,15 @@
 <script setup lang="ts">
 import { useInfiniteQuery, useQueryClient } from '@tanstack/vue-query'
-import { Eye, ListChecks } from 'lucide-vue-next'
-import { computed, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed } from 'vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import InfiniteScrollSentinel from '@/components/common/InfiniteScrollSentinel.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import Button from '@/components/ui/button/Button.vue'
-import { buttonVariants } from '@/components/ui/button/buttonVariants'
 import Card from '@/components/ui/card/Card.vue'
 import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
-import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import { api } from '@/lib/api'
 import { useProjectOptions, useUserOptions } from '@/queries/options'
 import { useAuthStore } from '@/stores/auth'
 import CorrespondenceCardContent from './CorrespondenceCardContent.vue'
-import StepsDialog from './StepsDialog.vue'
 import type { CorrespondenceCardData, CorrespondenceItem, Paginated } from '@/types/api'
 
 const auth = useAuthStore()
@@ -89,14 +83,6 @@ const headerDescription = computed(() => {
   const base = 'المراسلات غير المنجزة المسندة إليك لمتابعتها'
   return total.value === undefined ? base : `${base} — عدد السجلات: ${total.value}`
 })
-
-const stepsOpen = ref(false)
-const stepsCorrespondence = ref<CorrespondenceItem | null>(null)
-
-function openStepsManager(correspondence: CorrespondenceItem): void {
-  stepsCorrespondence.value = correspondence
-  stepsOpen.value = true
-}
 </script>
 
 <template>
@@ -138,25 +124,6 @@ function openStepsManager(correspondence: CorrespondenceItem): void {
         >
           <CorrespondenceCardContent :data="cardData(correspondence)" />
         </Card>
-
-        <div class="flex max-w-full flex-wrap items-center gap-1.5">
-          <Tooltip text="التفاصيل">
-            <RouterLink
-              :to="{ name: 'correspondence-details', params: { id: correspondence.id } }"
-              target="_blank"
-              rel="noopener"
-              :class="buttonVariants({ variant: 'outline', size: 'icon' })"
-              aria-label="التفاصيل"
-            >
-              <Eye class="size-4" />
-            </RouterLink>
-          </Tooltip>
-          <Tooltip v-if="correspondence.can_update" text="الإجراءات">
-            <Button variant="outline" size="icon" aria-label="الإجراءات" @click="openStepsManager(correspondence)">
-              <ListChecks class="size-4" />
-            </Button>
-          </Tooltip>
-        </div>
       </div>
     </div>
 
@@ -168,7 +135,5 @@ function openStepsManager(correspondence: CorrespondenceItem): void {
       finished-label="تم تحميل جميع المراسلات"
       @load-more="fetchNextPage()"
     />
-
-    <StepsDialog v-model:open="stepsOpen" :correspondence="stepsCorrespondence" />
   </div>
 </template>

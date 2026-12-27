@@ -16,10 +16,12 @@ const props = withDefaults(
 )
 
 const textareaEl = ref<HTMLTextAreaElement | null>(null)
+let widthObserver: ResizeObserver | null = null
+let lastWidth = 0
 
 function resize(): void {
   const el = textareaEl.value
-  if (!el) return
+  if (!el || el.clientWidth === 0) return
   el.style.height = 'auto'
   el.style.height = `${el.scrollHeight}px`
 }
@@ -27,10 +29,24 @@ function resize(): void {
 onMounted(() => {
   resize()
   window.addEventListener('resize', resize)
+  const el = textareaEl.value
+  if (el) {
+    lastWidth = el.clientWidth
+    // A narrow or animating container wraps the text into more lines and
+    // inflates scrollHeight, so recalculate when the width changes.
+    widthObserver = new ResizeObserver(() => {
+      const width = el.clientWidth
+      if (width === lastWidth) return
+      lastWidth = width
+      resize()
+    })
+    widthObserver.observe(el)
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
+  widthObserver?.disconnect()
 })
 
 watch(model, () => {

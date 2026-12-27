@@ -1,23 +1,20 @@
 <script setup lang="ts">
-import { AlertTriangle, ChevronDown, ListFilter } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { AlertTriangle, ListFilter } from 'lucide-vue-next'
+import { computed } from 'vue'
 import Badge from '@/components/ui/badge/Badge.vue'
 import Button from '@/components/ui/button/Button.vue'
 import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
-import { formatDate } from '@/lib/utils'
 import type { CorrespondenceCardData } from '@/types/api'
 
 const props = withDefaults(
   defineProps<{
     data: CorrespondenceCardData
-    expanded?: boolean
-    defaultExpanded?: boolean
     showPartyFilter?: boolean
   }>(),
-  { expanded: undefined, defaultExpanded: false, showPartyFilter: false },
+  { showPartyFilter: false },
 )
 
-const emit = defineEmits<{ toggle: []; partyFilter: [id: number] }>()
+const emit = defineEmits<{ partyFilter: [id: number] }>()
 
 function filterByParty(): void {
   if (props.data.partyId) {
@@ -25,86 +22,14 @@ function filterByParty(): void {
   }
 }
 
-const internalExpanded = ref(props.defaultExpanded)
-const isExpanded = computed(() => props.expanded ?? internalExpanded.value)
-
-const collapsibleEl = ref<HTMLElement | null>(null)
-let animToken = 0
-
-onMounted(() => {
-  const el = collapsibleEl.value
-  if (el && !isExpanded.value) {
-    el.style.height = '0px'
-    el.style.opacity = '0'
-    el.style.marginTop = '-12px'
-  }
-})
-
-function toggle(): void {
-  const expanding = !isExpanded.value
-  const el = collapsibleEl.value
-  const token = ++animToken
-
-  if (el) {
-    if (expanding) {
-      el.style.height = '0px'
-      el.style.opacity = '0'
-      el.style.marginTop = '-12px'
-      void el.offsetHeight
-      requestAnimationFrame(() => {
-        if (animToken !== token) return
-        el.style.height = `${el.scrollHeight}px`
-        el.style.opacity = '1'
-        el.style.marginTop = '0px'
-      })
-    } else {
-      el.style.height = `${el.scrollHeight}px`
-      el.style.opacity = '1'
-      el.style.marginTop = '0px'
-      void el.offsetHeight
-      requestAnimationFrame(() => {
-        if (animToken !== token) return
-        el.style.height = '0px'
-        el.style.opacity = '0'
-        el.style.marginTop = '-12px'
-      })
-    }
-
-    setTimeout(() => {
-      if (animToken !== token) return
-      // Only clear after expanding; when collapsed the inline 0px height
-      // must stay, otherwise the content snaps back to auto height.
-      if (expanding) {
-        el.style.height = ''
-        el.style.opacity = ''
-        el.style.marginTop = ''
-      }
-    }, 320)
-  }
-
-  if (props.expanded === undefined) {
-    internalExpanded.value = expanding
-  }
-  emit('toggle')
-}
-
 const hasStepsColumn = computed(
   () => (props.data.stepsProgress?.total ?? props.data.pendingSteps.length) > 0,
-)
-
-const hasExtraDetails = computed(
-  () =>
-    props.data.refNo ||
-    props.data.refDate ||
-    props.data.partyRefNo ||
-    props.data.partyRefDate ||
-    props.data.followerNames.length > 0,
 )
 </script>
 
 <template>
-  <div class="space-y-3">
-    <div class="grid gap-4 lg:grid-cols-[3fr_1fr]">
+  <div class="space-y-3 select-none">
+    <div class="grid gap-4 lg:grid-cols-[3fr_2fr]">
       <div class="min-w-0 space-y-3" :class="hasStepsColumn ? '' : 'lg:col-span-2'">
         <div
           v-if="data.partyName"
@@ -153,54 +78,6 @@ const hasExtraDetails = computed(
             </dd>
           </div>
 
-          <div
-            ref="collapsibleEl"
-            class="collapsible sm:col-span-2"
-            :class="!isExpanded && 'pointer-events-none'"
-            :aria-hidden="!isExpanded"
-          >
-            <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-              <div v-if="data.refNo || data.refDate" class="space-y-0.5">
-                <dt class="text-xs font-medium text-muted-foreground">الإشارة</dt>
-                <dd class="break-words">
-                  <template v-if="data.refNo || data.refDate">
-                    <span v-if="data.refNo" class="block"
-                      ><span :dir="data.refNo ? 'auto' : undefined">{{ data.refNo }}</span></span
-                    >
-                    <span v-if="data.refDate" class="block">{{ formatDate(data.refDate) }}</span>
-                  </template>
-                  <span v-else>—</span>
-                </dd>
-              </div>
-              <div v-if="data.partyRefNo || data.partyRefDate" class="space-y-0.5">
-                <dt class="text-xs font-medium text-muted-foreground">إشارة الجهة</dt>
-                <dd class="break-words">
-                  <template v-if="data.partyRefNo || data.partyRefDate">
-                    <span v-if="data.partyRefNo" class="block"
-                      ><span :dir="data.partyRefNo ? 'auto' : undefined">{{ data.partyRefNo }}</span></span
-                    >
-                    <span v-if="data.partyRefDate" class="block">{{ formatDate(data.partyRefDate) }}</span>
-                  </template>
-                  <span v-else>—</span>
-                </dd>
-              </div>
-              <div v-if="data.followerNames.length > 0" class="space-y-0.5">
-                <dt class="text-xs font-medium text-muted-foreground">مسؤولي المتابعة</dt>
-                <dd>
-                  <div class="flex flex-wrap gap-1.5">
-                    <Badge
-                      v-for="(name, index) in data.followerNames"
-                      :key="`${name}-${index}`"
-                      variant="outline"
-                      class="max-w-full truncate border-transparent bg-primary/10 font-semibold text-primary"
-                    >
-                      {{ name }}
-                    </Badge>
-                  </div>
-                </dd>
-              </div>
-            </div>
-          </div>
         </dl>
       </div>
 
@@ -260,23 +137,6 @@ const hasExtraDetails = computed(
           </li>
         </ul>
       </div>
-    </div>
-
-    <div v-if="hasExtraDetails" class="-mx-4 -mb-4 mt-3 border-t sm:-mx-6 sm:-mb-6">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        class="h-8 w-full rounded-none rounded-b-[10px]"
-        :aria-expanded="isExpanded"
-        :aria-label="isExpanded ? 'طي المراسلة' : 'توسيع المراسلة'"
-        @click="toggle"
-      >
-        <ChevronDown
-          class="size-4 transition-transform"
-          :class="isExpanded && 'rotate-180'"
-        />
-      </Button>
     </div>
   </div>
 </template>

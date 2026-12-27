@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
-import { ChevronDown, Copy, Eye, GripVertical, Link2, ListChecks, Paperclip, Pencil, Search, SlidersHorizontal, Trash2, Waypoints } from 'lucide-vue-next'
+import { ChevronDown, Copy, GripVertical, Link2, Search, SlidersHorizontal, Waypoints, X } from 'lucide-vue-next'
 import InboxIcon from '@/components/common/InboxIcon.vue'
 import OutboxIcon from '@/components/common/OutboxIcon.vue'
-import { computed, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import InfiniteScrollSentinel from '@/components/common/InfiniteScrollSentinel.vue'
 import MultiSelect from '@/components/common/MultiSelect.vue'
@@ -25,14 +23,82 @@ import { cn, debounce } from '@/lib/utils'
 import { useProjectOptions, usePartyOptions, useTagOptions, useUserOptions } from '@/queries/options'
 import { useAuthStore } from '@/stores/auth'
 import CorrespondenceCardContent from './CorrespondenceCardContent.vue'
-import CorrespondenceFormDialog from './CorrespondenceFormDialog.vue'
-import AttachmentsDialog from './AttachmentsDialog.vue'
+import CorrespondenceDetailsPage from './CorrespondenceDetailsPage.vue'
+import CorrespondenceForm from './CorrespondenceForm.vue'
 import CorrespondenceRelationsDialog from './CorrespondenceRelationsDialog.vue'
-import StepsDialog from './StepsDialog.vue'
 import type { CorrespondenceCardData, CorrespondenceChildRef, CorrespondenceItem, Paginated } from '@/types/api'
 
 const auth = useAuthStore()
 const queryClient = useQueryClient()
+
+// A clicked card opens its details/edit panel. On large screens the panel is
+// a side column next to the list; on smaller screens it covers the screen.
+const selectedCorrespondenceId = ref<number | null>(null)
+
+// True when the side panel is open for edit/details or for a new correspondence.
+const creatingInPanel = ref(false)
+const panelOpen = computed(() => selectedCorrespondenceId.value !== null || creatingInPanel.value)
+
+// The panel stays mounted for the slide-out time after it closes, so its
+// content must stay the same during the close animation.
+const PANEL_ANIMATION_MS = 250
+const panelMounted = ref(false)
+const closingCreating = ref(false)
+const closingSelectedId = ref<number | null>(null)
+let panelCloseTimer: ReturnType<typeof setTimeout> | null = null
+
+const displayCreating = computed(() => (panelOpen.value ? creatingInPanel.value : closingCreating.value))
+const displaySelectedId = computed(() => (panelOpen.value ? selectedCorrespondenceId.value : closingSelectedId.value))
+
+watch(panelOpen, (open) => {
+  if (panelCloseTimer) {
+    clearTimeout(panelCloseTimer)
+    panelCloseTimer = null
+  }
+  if (open) {
+    panelMounted.value = true
+    return
+  }
+  panelCloseTimer = setTimeout(() => {
+    panelMounted.value = false
+    panelCloseTimer = null
+  }, PANEL_ANIMATION_MS)
+}, { immediate: true })
+
+onBeforeUnmount(() => {
+  if (panelCloseTimer) clearTimeout(panelCloseTimer)
+})
+
+const selectedCorrespondence = computed(
+  () => correspondences.value.find((item) => item.id === displaySelectedId.value) ?? null,
+)
+
+const panelTitle = computed(() => {
+  if (displayCreating.value) {
+    return createType.value === 'incoming' ? 'مراسلة جديدة واردة' : 'مراسلة جديدة صادرة'
+  }
+  return selectedCorrespondence.value?.can_update ? 'تعديل المراسلة' : 'تفاصيل المراسلة'
+})
+
+function closePanel(): void {
+  if (panelOpen.value) {
+    closingCreating.value = creatingInPanel.value
+    closingSelectedId.value = selectedCorrespondenceId.value
+  }
+  selectedCorrespondenceId.value = null
+  creatingInPanel.value = false
+}
+
+function onCardClick(correspondence: CorrespondenceItem, event: MouseEvent): void {
+  if ((event.target as Element | null)?.closest('button, a, input, textarea, select')) return
+  if (!creatingInPanel.value && selectedCorrespondenceId.value === correspondence.id) {
+    closePanel()
+    return
+  }
+  linkedSource.value = null
+  creatingInPanel.value = false
+  selectedCorrespondenceId.value = correspondence.id
+}
 const projectOptions = useProjectOptions()
 const partyOptions = usePartyOptions()
 const tagOptions = useTagOptions()
@@ -61,31 +127,6 @@ const availableProjects = computed(() => {
 
 const searchInput = ref('')
 const filtersOpen = ref(false)
-
-const expandedCardIds = ref<number[]>(
-  (() => {
-    try {
-      const saved: unknown = JSON.parse(sessionStorage.getItem('correspondences-expanded-cards') ?? '[]')
-      return Array.isArray(saved) ? saved.filter((id): id is number => typeof id === 'number') : []
-    } catch {
-      return []
-    }
-  })(),
-)
-
-watch(expandedCardIds, (ids) => {
-  try {
-    sessionStorage.setItem('correspondences-expanded-cards', JSON.stringify(ids))
-  } catch {
-    // Storage unavailable: expanded state just won't persist.
-  }
-})
-
-function toggleCardExpansion(correspondenceId: number): void {
-  expandedCardIds.value = expandedCardIds.value.includes(correspondenceId)
-    ? expandedCardIds.value.filter((id) => id !== correspondenceId)
-    : [...expandedCardIds.value, correspondenceId]
-}
 
 function cardData(correspondence: CorrespondenceItem): CorrespondenceCardData {
   return {
@@ -212,8 +253,6 @@ const headerDescription = computed(() => {
   return total === undefined ? base : `${base} — عدد السجلات: ${total}`
 })
 
-const formOpen = ref(false)
-const editingCorrespondence = ref<CorrespondenceItem | null>(null)
 const createType = ref<'incoming' | 'outgoing'>('incoming')
 
 const duplicateSource = ref<CorrespondenceItem | null>(null)
@@ -233,28 +272,22 @@ function duplicateDefaults(correspondence: CorrespondenceItem) {
 }
 
 function openCreate(type: 'incoming' | 'outgoing' = 'incoming'): void {
-  editingCorrespondence.value = null
+  linkedSource.value = null
   duplicateSource.value = null
   createType.value = type
-  formOpen.value = true
+  selectedCorrespondenceId.value = null
+  creatingInPanel.value = true
 }
 
 function openDuplicate(correspondence: CorrespondenceItem): void {
-  editingCorrespondence.value = null
+  linkedSource.value = null
   duplicateSource.value = correspondence
   createType.value = correspondence.type
-  formOpen.value = true
+  selectedCorrespondenceId.value = null
+  creatingInPanel.value = true
 }
 
-function openEdit(correspondence: CorrespondenceItem): void {
-  editingCorrespondence.value = correspondence
-  formOpen.value = true
-}
-
-const linkedCreateOpen = ref(false)
 const linkedSource = ref<CorrespondenceItem | null>(null)
-
-const linkedCreateType = ref<'incoming' | 'outgoing'>('incoming')
 
 function linkedDefaults(
   correspondence: CorrespondenceItem,
@@ -280,24 +313,10 @@ function linkedDefaults(
 
 function openQuickLinkedCreate(correspondence: CorrespondenceItem, type: 'incoming' | 'outgoing'): void {
   linkedSource.value = correspondence
-  linkedCreateType.value = type
-  linkedCreateOpen.value = true
-}
-
-const stepsOpen = ref(false)
-const stepsCorrespondence = ref<CorrespondenceItem | null>(null)
-
-function openStepsManager(correspondence: CorrespondenceItem): void {
-  stepsCorrespondence.value = correspondence
-  stepsOpen.value = true
-}
-
-const attachmentsOpen = ref(false)
-const attachmentsCorrespondence = ref<CorrespondenceItem | null>(null)
-
-function openAttachmentsManager(correspondence: CorrespondenceItem): void {
-  attachmentsCorrespondence.value = correspondence
-  attachmentsOpen.value = true
+  duplicateSource.value = null
+  createType.value = type
+  selectedCorrespondenceId.value = null
+  creatingInPanel.value = true
 }
 
 const relationsOpen = ref(false)
@@ -307,19 +326,6 @@ function openRelationsManager(correspondence: CorrespondenceItem): void {
   relationsCorrespondence.value = correspondence
   relationsOpen.value = true
 }
-
-const deleting = ref<CorrespondenceItem | null>(null)
-const deleteMutation = useMutation({
-  mutationFn: async (correspondence: CorrespondenceItem) => {
-    await api.delete(`/api/v1/correspondences/${correspondence.id}`)
-  },
-  onSuccess: () => {
-    toast.success('تم حذف المراسلة')
-    deleting.value = null
-    void queryClient.invalidateQueries({ queryKey: ['correspondences'] })
-  },
-  onError: (error) => toast.error(errorMessage(error)),
-})
 
 // Drag & drop: drag a card by its grip handle onto another card to add
 // that card as an additional parent. The row is only draggable while the
@@ -434,7 +440,15 @@ function clearFilters(): void {
 </script>
 
 <template>
-  <div class="space-y-5">
+  <div
+    :class="
+      cn(
+        'lg:@container lg:flex lg:items-start lg:transition-[gap] lg:duration-[250ms] lg:ease-out',
+        panelOpen ? 'lg:gap-6' : 'lg:gap-0',
+      )
+    "
+  >
+    <div class="min-w-0 space-y-5 lg:flex-1">
     <PageHeader title="المراسلات" :description="headerDescription">
       <template #actions>
         <template v-if="auth.hasPermission('correspondences.create')">
@@ -567,15 +581,26 @@ function clearFilters(): void {
         <Card
           :class="
             (correspondence.type === 'outgoing'
-              ? 'w-full flex-none border-2 border-emerald-500 transition-shadow hover:shadow-md sm:w-2/3'
-              : 'w-full flex-none border-2 border-primary transition-shadow hover:shadow-md sm:w-2/3') +
-            (dropTargetCorrespondenceId === correspondence.id ? ' shadow-lg ring-4 ring-primary/40' : '')
+              ? 'w-full flex-none cursor-pointer border-2 border-emerald-500 transition-shadow hover:shadow-md sm:w-2/3 lg:w-[66.667cqw]'
+              : 'w-full flex-none cursor-pointer border-2 border-primary transition-shadow hover:shadow-md sm:w-2/3 lg:w-[66.667cqw]') +
+            (dropTargetCorrespondenceId === correspondence.id ? ' shadow-lg ring-4 ring-primary/40' : '') +
+            (selectedCorrespondenceId === correspondence.id ? ' bg-primary/15!' : '')
           "
+          @click="onCardClick(correspondence, $event)"
         >
-        <CorrespondenceCardContent :data="cardData(correspondence)" :expanded="expandedCardIds.includes(correspondence.id)" show-party-filter @toggle="toggleCardExpansion(correspondence.id)" @party-filter="filterByParty" />
+        <CorrespondenceCardContent :data="cardData(correspondence)" show-party-filter @party-filter="filterByParty" />
         </Card>
 
-        <div class="flex max-w-full flex-wrap items-center gap-1.5" @click.stop>
+        <div
+          :class="
+            cn(
+              'flex max-w-full flex-wrap items-center gap-1.5',
+              correspondence.type === 'outgoing' && 'flex-row-reverse',
+              panelMounted && 'lg:hidden',
+            )
+          "
+          @click.stop
+        >
               <Tooltip v-if="correspondence.can_update" text="اسحب إلى المراسلة الأب">
                 <span
                   class="inline-flex touch-none cursor-grab items-center justify-center px-1 text-muted-foreground select-none active:cursor-grabbing"
@@ -594,17 +619,6 @@ function clearFilters(): void {
               <Tooltip v-if="auth.hasPermission('correspondences.create')" text="صادر مرتبط">
                 <Button variant="outline" size="icon" aria-label="صادر مرتبط" @click="openQuickLinkedCreate(correspondence, 'outgoing')">
                   <OutboxIcon class="size-4" />
-                </Button>
-              </Tooltip>
-              <Tooltip v-if="auth.hasPermission('correspondences.steps.view')" text="الإجراءات">
-                <Button variant="outline" size="icon" aria-label="الإجراءات" @click="openStepsManager(correspondence)">
-                  <ListChecks class="size-4" />
-                </Button>
-              </Tooltip>
-              <Tooltip v-if="auth.hasPermission('correspondences.attachments.view')" text="المرفقات">
-                <Button variant="outline" class="gap-1 px-2" aria-label="المرفقات" @click="openAttachmentsManager(correspondence)">
-                  <Paperclip class="size-4" />
-                  <span v-if="(correspondence.attachments_count ?? 0) > 0" class="text-xs">{{ correspondence.attachments_count }}</span>
                 </Button>
               </Tooltip>
               <PopoverRoot v-if="(correspondence.children_count ?? 0) > 0">
@@ -640,17 +654,6 @@ function clearFilters(): void {
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <Tooltip text="التفاصيل">
-                <RouterLink
-                  :to="{ name: 'correspondence-details', params: { id: correspondence.id } }"
-                  target="_blank"
-                  rel="noopener"
-                  :class="buttonVariants({ variant: 'outline', size: 'icon' })"
-                  aria-label="التفاصيل"
-                >
-                  <Eye class="size-4" />
-                </RouterLink>
-              </Tooltip>
               <Tooltip v-if="correspondence.can_update" text="العلاقات">
                 <Button variant="outline" size="icon" aria-label="العلاقات" @click="openRelationsManager(correspondence)">
                   <Waypoints class="size-4" />
@@ -659,16 +662,6 @@ function clearFilters(): void {
               <Tooltip v-if="auth.hasPermission('correspondences.duplicate')" text="نسخ المراسلة">
                 <Button variant="outline" size="icon" aria-label="نسخ المراسلة" @click="openDuplicate(correspondence)">
                   <Copy class="size-4" />
-                </Button>
-              </Tooltip>
-              <Tooltip v-if="correspondence.can_update" text="تعديل المراسلة">
-                <Button variant="outline" size="icon" aria-label="تعديل المراسلة" @click="openEdit(correspondence)">
-                  <Pencil class="size-4" />
-                </Button>
-              </Tooltip>
-              <Tooltip v-if="correspondence.can_delete" text="حذف المراسلة">
-                <Button variant="outline" size="icon" aria-label="حذف المراسلة" @click="deleting = correspondence">
-                  <Trash2 class="size-4 text-destructive" />
                 </Button>
               </Tooltip>
         </div>
@@ -682,38 +675,111 @@ function clearFilters(): void {
       finished-label="تم تحميل جميع المراسلات"
       @load-more="query.fetchNextPage()"
     />
+    </div>
 
-    <CorrespondenceFormDialog
-      v-model:open="formOpen"
-      :correspondence="editingCorrespondence"
-      :initial-type="createType"
-      :initial-create-defaults="duplicateSource ? duplicateDefaults(duplicateSource) : undefined"
-    />
-
-    <StepsDialog v-model:open="stepsOpen" :correspondence="stepsCorrespondence" />
-
-    <AttachmentsDialog v-model:open="attachmentsOpen" :correspondence="attachmentsCorrespondence" />
+    <aside
+      :class="
+        cn(
+          'fixed inset-0 z-50 overflow-y-auto bg-card lg:sticky lg:inset-auto lg:top-20 lg:z-auto lg:block lg:shrink-0 lg:overflow-hidden lg:transition-[width] lg:duration-[250ms] lg:ease-out',
+          panelOpen ? 'lg:w-[calc(30%-0.45rem)] panel-open' : 'lg:w-0 panel-closing',
+          !panelMounted && 'pointer-events-none max-lg:hidden',
+        )
+      "
+    >
+      <div v-if="panelMounted" class="min-h-full lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:rounded-xl lg:border lg:bg-card lg:shadow-sm">
+        <div class="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-card px-4 py-3">
+          <h3 class="font-semibold">{{ panelTitle }}</h3>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="إغلاق اللوحة"
+            @click="closePanel"
+          >
+            <X class="size-4" />
+          </Button>
+        </div>
+        <div class="p-4">
+          <div v-if="displayCreating" class="rounded-xl border bg-card p-4 shadow-sm">
+            <CorrespondenceForm
+              :key="`${createType}-${duplicateSource?.id ?? 'new'}-${linkedSource?.id ?? 'none'}`"
+              :correspondence="null"
+              :initial-type="createType"
+              :initial-parents="linkedSource ? [{ id: linkedSource.id, title: linkedSource.title }] : undefined"
+              :initial-create-defaults="duplicateSource ? duplicateDefaults(duplicateSource) : linkedSource ? linkedDefaults(linkedSource, createType) : undefined"
+              compact
+              :show-cancel="false"
+              @saved="closePanel"
+            />
+          </div>
+          <CorrespondenceDetailsPage
+            v-else
+            :correspondence-id="displaySelectedId ?? undefined"
+            embedded
+            @deleted="closePanel"
+            @duplicate="selectedCorrespondence && openDuplicate(selectedCorrespondence)"
+          />
+        </div>
+      </div>
+    </aside>
+  </div>
 
     <CorrespondenceRelationsDialog v-model:open="relationsOpen" :correspondence-id="relationsCorrespondence?.id ?? null" />
 
-    <CorrespondenceFormDialog
-      v-if="linkedSource"
-      v-model:open="linkedCreateOpen"
-      :correspondence="null"
-      :initial-type="linkedCreateType"
-      :initial-parents="[{ id: linkedSource.id, title: linkedSource.title }]"
-      :initial-create-defaults="linkedDefaults(linkedSource, linkedCreateType)"
-    />
 
-    <ConfirmDialog
-      :open="deleting !== null"
-      title="حذف المراسلة"
-      message="سيتم حذف المراسلة وكل إجراءاته ومرفقاته نهائياً. هل أنت متأكد؟"
-      confirm-label="حذف"
-      destructive
-      :loading="deleteMutation.isPending.value"
-      @update:open="(value) => { if (!value) deleting = null }"
-      @confirm="deleting && deleteMutation.mutate(deleting)"
-    />
-  </div>
 </template>
+
+<style scoped>
+/* Small screens: the full-screen panel slides in and out from the start (right) side. */
+@media (max-width: 1023px) {
+  .panel-open {
+    animation: panel-in-mobile 250ms ease both;
+  }
+  .panel-closing {
+    animation: panel-out-mobile 250ms ease forwards;
+  }
+  @keyframes panel-in-mobile {
+    from {
+      transform: translateX(100%);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+  @keyframes panel-out-mobile {
+    to {
+      transform: translateX(100%);
+      opacity: 0;
+    }
+  }
+}
+
+/* Large screens: the side panel sits at the end (left) side and slides in and out there.
+   The 30cqw travel equals the 30% panel track and stays constant while the grid
+   animates, so opening and closing move at the same speed. */
+@media (min-width: 1024px) {
+  .panel-open {
+    animation: panel-in-lg 250ms cubic-bezier(0, 0, 0.2, 1) both;
+  }
+  .panel-closing {
+    animation: panel-out-lg 250ms cubic-bezier(0, 0, 0.2, 1) forwards;
+  }
+  @keyframes panel-in-lg {
+    from {
+      transform: translateX(-30cqw);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+  @keyframes panel-out-lg {
+    to {
+      transform: translateX(-30cqw);
+      opacity: 0;
+    }
+  }
+}
+</style>

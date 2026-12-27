@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Check, Download, Eye, FileUp, Info, Loader2, Pencil, Trash2, Upload, X } from 'lucide-vue-next'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Button from '@/components/ui/button/Button.vue'
+import Dialog from '@/components/ui/dialog/Dialog.vue'
 import Input from '@/components/ui/input/Input.vue'
+import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
 import { api, apiUrl, errorMessage, readXsrfToken } from '@/lib/api'
 import {
   ALLOWED_ATTACHMENT_EXTENSIONS,
@@ -24,15 +26,20 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import type { AttachmentItem } from '@/types/api'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   correspondenceId: number
   canManage: boolean
-}>()
+  compact?: boolean
+}>(), { compact: false })
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
 
 const canEditDescription = computed(() => auth.hasPermission('correspondences.attachments.update'))
+
+// Each instance mounts its own file input; a unique id keeps every
+// dropzone label pointed at its own input.
+const fileInputId = useId()
 
 const { data: attachments, isPending } = useQuery({
   queryKey: ['correspondence-attachments', props.correspondenceId],
@@ -160,6 +167,8 @@ const visibleAttachments = computed(() => {
   return (attachments.value ?? []).filter((attachment) => !trackedIds.has(attachment.id))
 })
 
+const totalCount = computed(() => visibleAttachments.value.length + queue.value.length)
+
 function serverAttachmentForRow(row: QueueRow): AttachmentItem | undefined {
   return attachments.value?.find((a) => a.id === row.attachmentId)
 }
@@ -197,32 +206,47 @@ const STATUS_LABELS: Record<AttachmentItem['status'], string> = {
 const downloadingId = ref<number | null>(null)
 const viewingId = ref<number | null>(null)
 
-async function downloadAttachment(attachment: AttachmentItem, inline = false): Promise<void> {
-  if (inline) {
-    if (viewingId.value !== null) return
-    viewingId.value = attachment.id
-  } else {
-    if (downloadingId.value !== null) return
-    downloadingId.value = attachment.id
-  }
+const viewerOpen = ref(false)
+const viewerAttachment = ref<AttachmentItem | null>(null)
+const viewerUrl = ref<string | null>(null)
+const viewerIsPdf = computed(() => (viewerAttachment.value?.extension ?? '').toLowerCase() === 'pdf')
+
+function onViewerOpenChange(open: boolean): void {
+  viewerOpen.value = open
+  if (!open) viewerUrl.value = null
+}
+
+async function viewAttachment(attachment: AttachmentItem): Promise<void> {
+  if (viewingId.value !== null) return
+  viewingId.value = attachment.id
 
   try {
     const { data } = await api.get<{ data: { url: string } }>(
       `/api/v1/correspondences/${props.correspondenceId}/attachments/${attachment.id}/download`,
-      { params: inline ? { inline: 1 } : undefined },
+      { params: { inline: 1 } },
     )
-    const url = data.data.url
+    viewerAttachment.value = attachment
+    viewerUrl.value = data.data.url
+    viewerOpen.value = true
+  } catch (error) {
+    toast.error(errorMessage(error))
+  } finally {
+    viewingId.value = null
+  }
+}
 
-    if (inline) {
-      const opened = window.open(url, '_blank')
-      if (!opened) window.location.href = url
-      return
-    }
+async function downloadAttachment(attachment: AttachmentItem): Promise<void> {
+  if (downloadingId.value !== null) return
+  downloadingId.value = attachment.id
 
+  try {
+    const { data } = await api.get<{ data: { url: string } }>(
+      `/api/v1/correspondences/${props.correspondenceId}/attachments/${attachment.id}/download`,
+    )
     // The signed URL is served as an attachment, so clicking a hidden
     // anchor starts the download without opening a new tab.
     const link = document.createElement('a')
-    link.href = url
+    link.href = data.data.url
     link.download = attachment.original_name || attachment.description || ''
     link.rel = 'noopener'
     document.body.appendChild(link)
@@ -231,8 +255,7 @@ async function downloadAttachment(attachment: AttachmentItem, inline = false): P
   } catch (error) {
     toast.error(errorMessage(error))
   } finally {
-    if (inline) viewingId.value = null
-    else downloadingId.value = null
+    downloadingId.value = null
   }
 }
 
@@ -738,24 +761,30 @@ function cancelRow(row: QueueRow): void {
 </script>
 
 <template>
-  <section class="space-y-3">
-    <h3 class="font-semibold">المرفقات</h3>
+  <section class="@container space-y-3" :class="compact && 'space-y-2'">
+    <h3 class="font-semibold">
+      المرفقات
+      <span v-if="totalCount" class="text-sm font-normal text-muted-foreground">({{ totalCount }})</span>
+    </h3>
 
     <div
       v-if="hasBackgroundProcessing"
       role="status"
-      class="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
+      class="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
     >
-      <Info class="size-4 shrink-0 text-primary" />
+      <Info class="mt-0.5 size-4 shrink-0 text-primary" />
       <p>يمكنك مغادرة هذه الصفحة أو إغلاق المتصفح تمامًا — سيستمر الرفع في الخلفية وسيكتمل حتى بعد المغادرة.</p>
     </div>
 
     <ul v-if="visibleAttachments.length || queue.length" class="divide-y rounded-lg border bg-card">
-      <li v-for="attachment in visibleAttachments" :key="attachment.id" class="px-3 py-2.5">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-        <div v-if="editingId === attachment.id" class="flex min-w-0 flex-1 items-center gap-1">
+      <li v-for="attachment in visibleAttachments" :key="attachment.id" :class="compact ? 'px-2.5 py-2' : 'px-3 py-2.5'">
+        <div
+          v-if="editingId === attachment.id"
+          class="flex min-w-0 items-center gap-1"
+        >
           <Input
             v-model="editingDescription"
+            class="min-w-0 flex-1"
             placeholder="وصف المرفق"
             :disabled="updateDescriptionMutation.isPending.value"
             @keyup.enter="saveDescription(attachment)"
@@ -764,6 +793,7 @@ function cancelRow(row: QueueRow): void {
           <Button
             variant="ghost"
             size="icon"
+            class="size-8 shrink-0"
             aria-label="حفظ الوصف"
             :disabled="!editingDescription.trim() || updateDescriptionMutation.isPending.value"
             @click="saveDescription(attachment)"
@@ -774,6 +804,7 @@ function cancelRow(row: QueueRow): void {
           <Button
             variant="ghost"
             size="icon"
+            class="size-8 shrink-0"
             aria-label="إلغاء التعديل"
             :disabled="updateDescriptionMutation.isPending.value"
             @click="cancelEditingDescription"
@@ -781,203 +812,231 @@ function cancelRow(row: QueueRow): void {
             <X class="size-4" />
           </Button>
         </div>
-        <span v-else-if="attachment.status === 'ready'" class="flex min-w-0 flex-1 items-center gap-2 text-start font-medium">
-          <Button
-            v-if="canEditDescription"
-            variant="ghost"
-            size="icon"
-            class="size-7 shrink-0"
-            aria-label="تعديل وصف المرفق"
-            title="تعديل الوصف"
-            @click="startEditingDescription(attachment)"
+        <template v-else>
+        <div class="flex flex-wrap items-start gap-x-2 gap-y-1">
+          <div class="min-w-0 basis-full @md:basis-auto @md:flex-1">
+            <p
+              class="break-words text-sm"
+              :class="attachment.status === 'ready' ? 'font-medium' : 'text-muted-foreground'"
+              :title="attachment.description"
+            >
+              {{ attachment.description }}
+            </p>
+            <p class="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground" :class="compact && 'text-[11px]'">
+              <span v-if="attachment.extension" class="font-medium uppercase" dir="ltr">{{ attachment.extension }}</span>
+              <span v-if="attachment.extension" aria-hidden="true">·</span>
+              <span v-if="attachment.size_bytes != null" dir="ltr">{{ formatBytes(attachment.size_bytes) }}</span>
+              <span
+                v-if="attachment.status === 'uploading' || attachment.status === 'processing'"
+                class="inline-flex items-center gap-1"
+              >
+                <span aria-hidden="true">·</span>
+                <Loader2 class="size-3.5 animate-spin" />
+                <span dir="ltr">{{ attachment.upload_progress }}%</span>
+                <span>{{ STATUS_LABELS[attachment.status] }}</span>
+              </span>
+            </p>
+            <p
+              v-if="attachment.status === 'failed' && attachment.failure_reason"
+              class="mt-0.5 break-words text-xs text-destructive"
+            >
+              {{ attachment.failure_reason }}
+            </p>
+          </div>
+
+          <div
+            v-if="canEditDescription || attachment.status === 'ready' || attachment.status === 'failed' || (canManage && attachment.status !== 'uploading')"
+            class="flex w-full shrink-0 items-center justify-end gap-1.5 @md:w-auto @md:justify-start"
           >
-            <Pencil class="size-3.5" />
-          </Button>
-          <span class="min-w-0 break-words">{{ attachment.description }}</span>
-        </span>
-        <span v-else class="flex min-w-0 flex-1 items-start gap-2 text-muted-foreground">
-          <Button
-            v-if="canEditDescription"
-            variant="ghost"
-            size="icon"
-            class="size-7 shrink-0"
-            aria-label="تعديل وصف المرفق"
-            title="تعديل الوصف"
-            @click="startEditingDescription(attachment)"
+          <span
+            v-if="attachment.status === 'failed'"
+            class="inline-flex shrink-0 items-center rounded-full border border-destructive/40 px-2 py-0.5 text-[11px] font-medium text-destructive"
+            :title="attachment.failure_reason ?? undefined"
           >
-            <Pencil class="size-3.5" />
-          </Button>
-          <span class="flex min-w-0 flex-1 flex-col">
-            <span class="min-w-0 break-words">{{ attachment.description }}</span>
-            <span v-if="attachment.status === 'failed' && attachment.failure_reason" class="min-w-0 break-words text-xs text-destructive">{{ attachment.failure_reason }}</span>
+            {{ STATUS_LABELS[attachment.status] }}
           </span>
-        </span>
 
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap sm:gap-3">
-        <span v-if="attachment.extension" class="w-10 shrink-0 text-center text-xs font-medium uppercase text-muted-foreground sm:w-12" dir="ltr">{{ attachment.extension }}</span>
-        <span class="w-16 shrink-0 text-center text-xs text-muted-foreground sm:w-20" dir="ltr">{{ formatBytes(attachment.size_bytes) }}</span>
-        <div class="flex w-16 shrink-0 items-center justify-center gap-2 sm:w-20">
-        <span v-if="attachment.status === 'uploading' || attachment.status === 'processing'" class="shrink-0 text-xs text-muted-foreground" dir="ltr">
-          {{ attachment.upload_progress }}%
-        </span>
-        <Loader2 v-if="attachment.status === 'uploading' || attachment.status === 'processing'" class="size-4 shrink-0 animate-spin" />
-        <span
-          v-else
-          class="inline-flex shrink-0 items-center justify-center rounded-full border text-xs"
-          :class="attachment.status === 'ready' ? 'size-6 p-0 text-green-700 border-green-300 dark:text-green-400' : 'px-2 py-0.5 text-destructive border-destructive/40'"
-          :title="attachment.failure_reason ?? STATUS_LABELS[attachment.status]"
-        >
-          <Check v-if="attachment.status === 'ready'" class="size-3.5" aria-label="جاهز" />
-          <template v-else>{{ STATUS_LABELS[attachment.status] }}</template>
-        </span>
+          <div
+            v-if="canEditDescription || attachment.status === 'ready' || (canManage && attachment.status !== 'uploading')"
+            class="flex shrink-0 items-center gap-0.5"
+          >
+            <Button
+              v-if="attachment.status === 'ready' && isInlineableExtension(attachment.extension)"
+              variant="ghost"
+              size="icon"
+              class="size-8 shrink-0"
+              :aria-label="viewingId === attachment.id ? 'جارٍ الفتح' : 'عرض'"
+              :title="viewingId === attachment.id ? 'جارٍ الفتح…' : 'عرض'"
+              :disabled="viewingId === attachment.id"
+              @click="viewAttachment(attachment)"
+            >
+              <Loader2 v-if="viewingId === attachment.id" class="size-4 animate-spin" />
+              <Eye v-else class="size-4" />
+            </Button>
+            <Button
+              v-if="attachment.status === 'ready'"
+              variant="ghost"
+              size="icon"
+              class="size-8 shrink-0"
+              :aria-label="downloadingId === attachment.id ? 'جارٍ التنزيل' : 'تنزيل'"
+              :title="downloadingId === attachment.id ? 'جارٍ التنزيل…' : 'تنزيل'"
+              :disabled="downloadingId === attachment.id"
+              @click="downloadAttachment(attachment)"
+            >
+              <Loader2 v-if="downloadingId === attachment.id" class="size-4 animate-spin" />
+              <Download v-else class="size-4" />
+            </Button>
+            <Button
+              v-if="canEditDescription"
+              variant="ghost"
+              size="icon"
+              class="size-8 shrink-0"
+              aria-label="تعديل وصف المرفق"
+              title="تعديل الوصف"
+              @click="startEditingDescription(attachment)"
+            >
+              <Pencil class="size-4" />
+            </Button>
+            <Button
+              v-if="canManage && (attachment.status === 'ready' || attachment.status === 'failed' || attachment.status === 'processing')"
+              variant="ghost"
+              size="icon"
+              class="size-8 shrink-0"
+              aria-label="حذف المرفق"
+              title="حذف المرفق"
+              :disabled="deleteMutation.isPending.value"
+              @click="deleting = attachment"
+            >
+              <Trash2 class="size-4 text-destructive" />
+            </Button>
+          </div>
+          </div>
         </div>
-
-        <div class="ms-auto flex shrink-0 items-center justify-end gap-1 sm:ms-0 sm:w-24">
-        <Button
-          v-if="attachment.status === 'ready' && isInlineableExtension(attachment.extension)"
-          variant="ghost"
-          size="icon"
-          :aria-label="viewingId === attachment.id ? 'جارٍ الفتح' : 'عرض'"
-          :title="viewingId === attachment.id ? 'جارٍ الفتح…' : 'عرض'"
-          :disabled="viewingId === attachment.id"
-          @click="downloadAttachment(attachment, true)"
-        >
-          <Loader2 v-if="viewingId === attachment.id" class="size-4 animate-spin" />
-          <Eye v-else class="size-4" />
-        </Button>
-        <Button
-          v-if="attachment.status === 'ready'"
-          variant="ghost"
-          size="icon"
-          :aria-label="downloadingId === attachment.id ? 'جارٍ التنزيل' : 'تنزيل'"
-          :title="downloadingId === attachment.id ? 'جارٍ التنزيل…' : 'تنزيل'"
-          :disabled="downloadingId === attachment.id"
-          @click="downloadAttachment(attachment)"
-        >
-          <Loader2 v-if="downloadingId === attachment.id" class="size-4 animate-spin" />
-          <Download v-else class="size-4" />
-        </Button>
-
-        <Button
-          v-if="canManage && (attachment.status === 'ready' || attachment.status === 'failed' || attachment.status === 'processing')"
-          variant="ghost"
-          size="icon"
-          aria-label="حذف المرفق"
-          :disabled="deleteMutation.isPending.value"
-          @click="deleting = attachment"
-        >
-          <Trash2 class="size-4 text-destructive" />
-        </Button>
-        </div>
-        </div>
-        </div>
+        </template>
         <div v-if="attachment.status === 'uploading' || attachment.status === 'processing'" class="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
           <div class="h-full bg-primary transition-all" :style="{ width: `${attachment.upload_progress}%` }" />
         </div>
       </li>
 
-      <li v-for="row in queue" :key="row.key" class="px-3 py-2.5">
-        <div class="space-y-2">
-          <div class="flex items-start gap-2">
-            <span class="min-w-0 flex-1 break-all text-sm" dir="ltr">{{ row.file.name }}</span>
-            <Button
-              v-if="row.phase === 'uploading'"
-              variant="ghost"
-              size="icon"
-              class="shrink-0"
-              aria-label="إلغاء الرفع"
-              @click="cancelRow(row)"
-            >
-              <X class="size-4" />
-            </Button>
-            <Button
-              v-else
-              variant="ghost"
-              size="icon"
-              class="shrink-0"
-              aria-label="إغلاق"
-              @click="dismissRow(row.key)"
-            >
-              <X class="size-4" />
-            </Button>
+      <li v-for="row in queue" :key="row.key" :class="compact ? 'px-2.5 py-2' : 'px-3 py-2.5'">
+        <div v-if="row.phase !== 'queued' || isProcessingRow(row)" class="flex items-start gap-2">
+          <div class="min-w-0 flex-1">
+            <p class="break-all text-sm" dir="ltr" :title="row.file.name">{{ row.file.name }}</p>
+            <p class="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground" :class="compact && 'text-[11px]'">
+              <span v-if="attachmentExtension(row.file.name)" class="font-medium uppercase" dir="ltr">{{ attachmentExtension(row.file.name) }}</span>
+              <span v-if="attachmentExtension(row.file.name)" aria-hidden="true">·</span>
+              <span dir="ltr">{{ formatBytes(row.file.size) }}</span>
+              <span v-if="isProcessingRow(row)" class="inline-flex items-center gap-1">
+                <span aria-hidden="true">·</span>
+                <Loader2 class="size-3.5 animate-spin" />
+                <span dir="ltr">{{ serverProgressForRow(row) }}%</span>
+                <span>جاري الرفع</span>
+              </span>
+              <span v-else-if="row.phase === 'uploading'" class="inline-flex items-center gap-1">
+                <span aria-hidden="true">·</span>
+                <Loader2 class="size-3.5 animate-spin" />
+                <span>جارٍ الرفع</span>
+              </span>
+            </p>
           </div>
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span class="w-10 shrink-0 text-center text-xs font-medium uppercase text-muted-foreground sm:w-12" dir="ltr">{{ attachmentExtension(row.file.name) }}</span>
-            <span class="w-16 shrink-0 text-center text-xs text-muted-foreground sm:w-20" dir="ltr">{{ formatBytes(row.file.size) }}</span>
-            <div class="flex min-w-0 shrink-0 items-center justify-center gap-2">
-            <template v-if="isProcessingRow(row)">
-              <span class="shrink-0 text-xs text-muted-foreground" dir="ltr">{{ serverProgressForRow(row) }}%</span>
-              <Loader2 class="size-4 shrink-0 animate-spin" />
-            </template>
-            <span v-if="row.phase === 'queued' && row.preloadProgress < 1" class="shrink-0 text-xs text-muted-foreground" dir="ltr">
-              {{ Math.round(row.preloadProgress * 100) }}%
-            </span>
-            <Loader2 v-if="row.phase === 'queued' && row.preloadProgress < 1" class="size-4 shrink-0 animate-spin" />
-            <span v-if="row.phase === 'queued' && row.preloadProgress >= 1 && !isProcessingRow(row)" class="shrink-0 text-xs text-muted-foreground">بانتظار الرفع</span>
-            </div>
-          </div>
+          <Button
+            v-if="row.phase === 'uploading'"
+            variant="ghost"
+            size="icon"
+            class="size-8 shrink-0"
+            aria-label="إلغاء الرفع"
+            title="إلغاء الرفع"
+            @click="cancelRow(row)"
+          >
+            <X class="size-4" />
+          </Button>
+          <Button
+            v-else
+            variant="ghost"
+            size="icon"
+            class="size-8 shrink-0"
+            aria-label="إغلاق"
+            title="إغلاق"
+            @click="dismissRow(row.key)"
+          >
+            <X class="size-4" />
+          </Button>
+        </div>
 
+        <div v-if="row.phase === 'queued' && !isProcessingRow(row)" class="flex min-w-0 items-center gap-1">
           <Input
-            v-if="row.phase === 'queued' && !isProcessingRow(row)"
             v-model="row.description"
+            class="min-w-0 flex-1"
             placeholder="وصف المرفق"
             @change="saveRowDescription(row)"
           />
+          <Button
+            variant="ghost"
+            size="icon"
+            class="size-8 shrink-0"
+            aria-label="إغلاق"
+            title="إغلاق"
+            @click="dismissRow(row.key)"
+          >
+            <X class="size-4" />
+          </Button>
+        </div>
 
-          <div v-if="row.phase === 'queued' && row.preloadProgress < 1" class="h-1.5 overflow-hidden rounded-full bg-muted">
-            <div class="h-full bg-primary transition-all" :style="{ width: `${Math.round(row.preloadProgress * 100)}%` }" />
-          </div>
+        <div v-if="isProcessingRow(row)" class="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+          <div class="h-full bg-primary transition-all" :style="{ width: `${serverProgressForRow(row)}%` }" />
+        </div>
 
-          <div v-if="isProcessingRow(row)" class="h-1.5 overflow-hidden rounded-full bg-muted">
-            <div class="h-full bg-primary transition-all" :style="{ width: `${serverProgressForRow(row)}%` }" />
-          </div>
-
-          <div v-if="row.phase === 'error'" class="flex items-center gap-2">
-            <p class="min-w-0 flex-1 text-sm text-destructive">{{ row.error }}</p>
-            <Button
-              v-if="row.retryable !== false"
-              type="button"
-              variant="outline"
-              size="sm"
-              class="shrink-0"
-              @click="retryRow(row)"
-            >
-              <Upload class="size-4" />
-              إعادة المحاولة
-            </Button>
-          </div>
-          <div v-else-if="row.phase === 'cancelled'" class="flex items-center gap-2">
-            <p class="min-w-0 flex-1 text-sm text-muted-foreground">تم إلغاء الرفع</p>
-            <Button type="button" variant="outline" size="sm" class="shrink-0" @click="retryRow(row)">
-              <Upload class="size-4" />
-              إعادة المحاولة
-            </Button>
-          </div>
+        <div v-if="row.phase === 'error'" class="mt-2 flex items-center gap-2">
+          <p class="min-w-0 flex-1 break-words text-sm text-destructive">{{ row.error }}</p>
+          <Button
+            v-if="row.retryable !== false"
+            type="button"
+            variant="outline"
+            size="sm"
+            class="shrink-0"
+            @click="retryRow(row)"
+          >
+            <Upload class="size-4" />
+            إعادة المحاولة
+          </Button>
+        </div>
+        <div v-else-if="row.phase === 'cancelled'" class="mt-2 flex items-center gap-2">
+          <p class="min-w-0 flex-1 text-sm text-muted-foreground">تم إلغاء الرفع</p>
+          <Button type="button" variant="outline" size="sm" class="shrink-0" @click="retryRow(row)">
+            <Upload class="size-4" />
+            إعادة المحاولة
+          </Button>
         </div>
       </li>
     </ul>
 
-    <p v-else-if="!isPending" class="rounded-md border border-dashed py-6 text-center text-sm text-muted-foreground">
+    <div v-else-if="isPending" class="space-y-2" aria-label="جارٍ تحميل المرفقات">
+      <Skeleton class="h-14 w-full" />
+      <Skeleton v-if="!compact" class="h-14 w-full" />
+    </div>
+
+    <p v-else-if="!canManage" class="rounded-md border border-dashed py-4 text-center text-sm text-muted-foreground">
       لا توجد مرفقات بعد
     </p>
 
-    <div v-if="canManage" class="rounded-lg border border-dashed p-4 text-center">
+    <div
+      v-if="canManage && compact"
+      class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-2 transition-colors"
+      :class="dragOver ? 'border-primary bg-primary/10' : 'border-muted-foreground/30 hover:border-primary/60'"
+      @dragover.prevent="dragOver = true"
+      @dragenter.prevent="dragOver = true"
+      @dragleave="onDragLeave"
+      @drop.prevent="onDrop"
+    >
       <label
-        for="attachment-file"
-        class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-8 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2"
-        :class="dragOver ? 'border-primary bg-primary/10 ring-2 ring-primary/40' : 'border-muted-foreground/30 bg-muted/30 hover:border-primary/60 hover:bg-primary/5'"
-        @dragover.prevent="dragOver = true"
-        @dragenter.prevent="dragOver = true"
-        @dragleave="onDragLeave"
-        @drop.prevent="onDrop"
+        :for="fileInputId"
+        class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1.5 text-xs focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2"
+        :class="dragOver ? 'text-primary' : 'text-foreground'"
       >
-        <FileUp class="size-8" :class="dragOver ? 'text-primary' : 'text-muted-foreground'" />
-        <span class="text-sm font-semibold" :class="dragOver && 'text-primary'">
-          {{ dragOver ? 'أفلت الملفات هنا' : 'اسحب الملفات وأفلتها هنا' }}
-        </span>
-        <span class="text-xs text-muted-foreground">أو انقر في أي مكان لاختيار الملفات من جهازك</span>
+        <FileUp class="size-4 shrink-0" :class="dragOver ? 'text-primary' : 'text-muted-foreground'" />
+        <span class="truncate">{{ dragOver ? 'أفلت الملفات هنا' : 'اسحب ملفًا هنا أو انقر لاختياره' }}</span>
         <input
-          id="attachment-file"
+          :id="fileInputId"
           type="file"
           multiple
           :accept="ACCEPT_ATTRIBUTE"
@@ -985,16 +1044,72 @@ function cancelRow(row: QueueRow): void {
           @change="onFileChange"
         />
       </label>
-      <div class="mt-3">
-        <Button type="button" size="sm" :disabled="!canStartUpload || uploadingAll" @click="startAllUploads">
+      <Button type="button" size="sm" class="shrink-0" :disabled="!canStartUpload || uploadingAll" @click="startAllUploads">
+        <Upload class="size-4" />
+        رفع{{ queuedRows.length ? ` (${queuedRows.length})` : '' }}
+      </Button>
+    </div>
+
+    <div
+      v-if="canManage && !compact"
+      class="rounded-lg border border-dashed transition-colors"
+      :class="dragOver ? 'border-primary bg-primary/10' : 'border-muted-foreground/30 hover:border-primary/60'"
+      @dragover.prevent="dragOver = true"
+      @dragenter.prevent="dragOver = true"
+      @dragleave="onDragLeave"
+      @drop.prevent="onDrop"
+    >
+      <label
+        :for="fileInputId"
+        class="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-t-lg px-4 py-6 text-center focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2"
+      >
+        <FileUp class="size-8" :class="dragOver ? 'text-primary' : 'text-muted-foreground'" />
+        <span class="text-sm font-semibold" :class="dragOver && 'text-primary'">
+          {{ dragOver ? 'أفلت الملفات هنا' : 'اسحب الملفات وأفلتها هنا' }}
+        </span>
+        <span class="text-xs text-muted-foreground">أو انقر في أي مكان لاختيار الملفات من جهازك</span>
+        <input
+          :id="fileInputId"
+          type="file"
+          multiple
+          :accept="ACCEPT_ATTRIBUTE"
+          class="sr-only"
+          @change="onFileChange"
+        />
+      </label>
+      <div class="flex flex-wrap items-center gap-2 px-3 pb-3">
+        <p class="min-w-0 flex-1 text-xs text-muted-foreground">
+          PDF، صور، DWG/DWF، ZIP/RAR/7Z — بحد أقصى 10GB للملف الواحد. اختر الملفات ثم اضغط «رفع الملفات» لبدء الرفع في الخلفية.
+        </p>
+        <Button type="button" size="sm" class="shrink-0" :disabled="!canStartUpload || uploadingAll" @click="startAllUploads">
           <Upload class="size-4" />
           رفع الملفات{{ queuedRows.length ? ` (${queuedRows.length})` : '' }}
         </Button>
       </div>
-      <p class="mt-2 text-xs text-muted-foreground">
-        PDF، صور، DWG/DWF، ZIP/RAR/7Z — بحد أقصى 10GB للملف الواحد. اختر الملفات ثم اضغط «رفع الملفات» لبدء الرفع في الخلفية.
-      </p>
     </div>
+
+    <Dialog
+      v-model:open="viewerOpen"
+      :title="viewerAttachment?.description"
+      content-class="flex h-[92dvh] max-h-[92dvh] max-w-6xl flex-col gap-3 overflow-hidden"
+      @update:open="onViewerOpenChange"
+    >
+      <div v-if="viewerUrl" class="min-h-0 flex-1 overflow-hidden rounded-md bg-muted/40">
+        <iframe
+          v-if="viewerIsPdf"
+          :src="viewerUrl"
+          class="h-full w-full"
+          :title="viewerAttachment?.description"
+        />
+        <div v-else class="flex h-full items-center justify-center overflow-auto p-4">
+          <img
+            :src="viewerUrl"
+            :alt="viewerAttachment?.description"
+            class="max-h-full max-w-full object-contain"
+          />
+        </div>
+      </div>
+    </Dialog>
 
     <ConfirmDialog
       :open="deleting !== null"

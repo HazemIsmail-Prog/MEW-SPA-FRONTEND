@@ -1,44 +1,50 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { AlertTriangle, AlignLeft, Building2, Copy, Eye, Hash, ListChecks, Pencil, Trash2, Waypoints } from 'lucide-vue-next'
-import InboxIcon from '@/components/common/InboxIcon.vue'
-import OutboxIcon from '@/components/common/OutboxIcon.vue'
+import { AlertTriangle, AlignLeft, Building2, Copy, Hash, ListChecks, Trash2, Waypoints } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Badge from '@/components/ui/badge/Badge.vue'
 import Button from '@/components/ui/button/Button.vue'
-import { buttonVariants } from '@/components/ui/button/buttonVariants'
 import Card from '@/components/ui/card/Card.vue'
 import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
-import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import { api, errorMessage } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import { formatDate } from '@/lib/utils'
 import { useProjectOptions, useTagOptions, useUserOptions } from '@/queries/options'
 import AttachmentsSection from './AttachmentsSection.vue'
 import CorrespondenceCardContent from './CorrespondenceCardContent.vue'
-import CorrespondenceFormDialog from './CorrespondenceFormDialog.vue'
+import CorrespondenceForm from './CorrespondenceForm.vue'
 import CorrespondenceRelationsDialog from './CorrespondenceRelationsDialog.vue'
 import StepsSection from './StepsSection.vue'
 import type { CorrespondenceCardData, CorrespondenceItem, CorrespondenceSummaryRef, Single } from '@/types/api'
+
+const props = withDefaults(
+  defineProps<{
+    correspondenceId?: number
+    embedded?: boolean
+  }>(),
+  { embedded: false },
+)
+
+const emit = defineEmits<{ deleted: []; duplicate: [] }>()
 
 const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const auth = useAuthStore()
 
-const correspondenceId = computed(() => Number(route.params.id))
+const activeId = computed(() => props.correspondenceId ?? Number(route.params.id))
 
 const { data: correspondence, isPending, isError } = useQuery({
-  queryKey: computed(() => ['correspondence', correspondenceId.value]),
+  queryKey: computed(() => ['correspondence', activeId.value]),
   queryFn: async () => {
-    const { data } = await api.get<Single<CorrespondenceItem>>(`/api/v1/correspondences/${correspondenceId.value}`)
+    const { data } = await api.get<Single<CorrespondenceItem>>(`/api/v1/correspondences/${activeId.value}`)
     return data.data
   },
-  enabled: computed(() => Number.isFinite(correspondenceId.value) && correspondenceId.value > 0),
+  enabled: computed(() => Number.isFinite(activeId.value) && activeId.value > 0),
 })
 
 const projectOptions = useProjectOptions()
@@ -74,72 +80,36 @@ function goBack(): void {
   void router.push({ name: 'correspondences' })
 }
 
-const editOpen = ref(false)
 const relationsOpen = ref(false)
-const duplicateOpen = ref(false)
-
-function duplicateDefaults(correspondence: CorrespondenceItem) {
-  return {
-    project_ids: correspondence.project_ids,
-    title: correspondence.title,
-    from_id: correspondence.from_id,
-    to_id: correspondence.to_id,
-    tag_ids: correspondence.tag_ids,
-    content: correspondence.content,
-    notes: correspondence.notes,
-    follow_ids: correspondence.follow_ids,
-    alert_after: correspondence.alert_after,
-  }
-}
-
-function linkedDefaults(
-  correspondence: CorrespondenceItem,
-  type: 'incoming' | 'outgoing',
-) {
-  const activePartyId = auth.user?.party_id
-  const involvesActive =
-    activePartyId != null && (correspondence.from_id === activePartyId || correspondence.to_id === activePartyId)
-  const counterpartyId = involvesActive
-    ? correspondence.from_id === activePartyId
-      ? correspondence.to_id
-      : correspondence.from_id
-    : null
-
-  return {
-    project_ids: correspondence.project_ids,
-    title: correspondence.title,
-    from_id: type === 'incoming' ? (counterpartyId ?? correspondence.to_id) : correspondence.from_id,
-    to_id: type === 'outgoing' ? (counterpartyId ?? correspondence.from_id) : correspondence.to_id,
-    tag_ids: correspondence.tag_ids,
-  }
-}
 
 function onCorrespondenceSaved(): void {
-  void queryClient.invalidateQueries({ queryKey: ['correspondence', correspondenceId.value] })
+  void queryClient.invalidateQueries({ queryKey: ['correspondence', activeId.value] })
+  void queryClient.invalidateQueries({ queryKey: ['correspondences'] })
 }
-
-const createLinkedOpen = ref(false)
-const createLinkedType = ref<'incoming' | 'outgoing'>('incoming')
 
 const confirmDelete = ref(false)
 const deleteMutation = useMutation({
   mutationFn: async () => {
-    await api.delete(`/api/v1/correspondences/${correspondenceId.value}`)
+    await api.delete(`/api/v1/correspondences/${activeId.value}`)
   },
   onSuccess: () => {
     toast.success('تم حذف المراسلة')
     confirmDelete.value = false
     void queryClient.invalidateQueries({ queryKey: ['correspondences'] })
-    void router.push({ name: 'correspondences' })
+    if (props.embedded) {
+      emit('deleted')
+    } else {
+      void router.push({ name: 'correspondences' })
+    }
   },
   onError: (error) => toast.error(errorMessage(error)),
 })
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div :class="embedded ? 'space-y-4' : 'space-y-6'">
     <div class="flex flex-wrap items-center gap-x-2 gap-y-3">
-      <div class="flex min-w-0 flex-1 basis-full items-center gap-1 sm:basis-0">
+      <div v-if="!embedded" class="flex min-w-0 flex-1 basis-full items-center gap-1 sm:basis-0">
         <h2 class="min-w-0 flex-1 break-words whitespace-pre-line text-lg font-bold sm:text-xl">
           {{ correspondence?.title ?? 'تفاصيل المراسلة' }}
         </h2>
@@ -149,13 +119,9 @@ const deleteMutation = useMutation({
           <Waypoints class="size-4" />
           العلاقات
         </Button>
-        <Button v-if="auth.hasPermission('correspondences.duplicate')" variant="outline" size="sm" class="flex-1 sm:flex-none" @click="duplicateOpen = true">
+        <Button v-if="auth.hasPermission('correspondences.duplicate')" variant="outline" size="sm" class="flex-1 sm:flex-none" @click="emit('duplicate')">
           <Copy class="size-4" />
           نسخ
-        </Button>
-        <Button v-if="correspondence?.can_update" variant="outline" size="sm" class="flex-1 sm:flex-none" @click="editOpen = true">
-          <Pencil class="size-4" />
-          تعديل
         </Button>
         <Button v-if="correspondence?.can_delete" variant="destructive" size="sm" class="flex-1 sm:flex-none" @click="confirmDelete = true">
           <Trash2 class="size-4" />
@@ -179,6 +145,32 @@ const deleteMutation = useMutation({
     </EmptyState>
 
     <template v-else>
+      <template v-if="embedded && correspondence.can_update">
+        <div class="rounded-xl border bg-card p-4 shadow-sm">
+          <StepsSection :key="correspondence.id" :correspondence-id="correspondence.id" :can-manage="correspondence.can_update" compact />
+        </div>
+        <div class="rounded-xl border bg-card p-4 shadow-sm">
+          <AttachmentsSection :key="`att-${correspondence.id}`" :correspondence-id="correspondence.id" :can-manage="correspondence.can_update" compact />
+        </div>
+        <div class="rounded-xl border bg-card p-4 shadow-sm">
+          <CorrespondenceForm
+            :correspondence="correspondence"
+            compact
+            :show-cancel="false"
+            @saved="onCorrespondenceSaved"
+          />
+        </div>
+      </template>
+
+      <template v-if="!(embedded && correspondence.can_update)">
+      <div class="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
+        <StepsSection :key="correspondence.id" :correspondence-id="correspondence.id" :can-manage="correspondence.can_update" :compact="embedded" />
+      </div>
+
+      <div class="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
+        <AttachmentsSection :key="`att-${correspondence.id}`" :correspondence-id="correspondence.id" :can-manage="correspondence.can_update" :compact="embedded" />
+      </div>
+
       <div class="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
         <div class="flex flex-wrap items-center gap-2">
           <Badge :variant="correspondence.type === 'incoming' ? 'default' : 'success'">
@@ -190,14 +182,17 @@ const deleteMutation = useMutation({
           </Badge>
         </div>
 
-        <div class="mt-4 grid gap-6 lg:grid-cols-2">
-          <section class="space-y-2.5">
+        <div :class="embedded ? 'mt-4 space-y-5' : 'mt-4 grid gap-6 lg:grid-cols-2'">
+          <section
+            v-if="(correspondence.type === 'incoming' ? (correspondence.sender?.name || correspondence.from_id) : (correspondence.receiver?.name || correspondence.to_id)) || correspondence.project_ids.length || correspondence.tag_ids.length || correspondence.follow_ids.length || correspondence.creator"
+            class="space-y-2.5"
+          >
             <h4 class="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <Building2 class="size-4" />
               الأطراف والمشاريع
             </h4>
-            <dl class="grid gap-3 text-sm break-words sm:grid-cols-2">
-              <div class="min-w-0">
+            <dl :class="embedded ? 'grid gap-3 text-sm break-words' : 'grid gap-3 text-sm break-words sm:grid-cols-2'">
+              <div v-if="correspondence.type === 'incoming' ? (correspondence.sender?.name || correspondence.from_id) : (correspondence.receiver?.name || correspondence.to_id)" class="min-w-0">
                 <dt class="text-muted-foreground">{{ correspondence.type === 'incoming' ? 'من جهة' : 'إلى جهة' }}</dt>
                 <dd class="font-medium">
                   {{
@@ -207,14 +202,19 @@ const deleteMutation = useMutation({
                   }}
                 </dd>
               </div>
-              <div>
+              <div v-if="correspondence.project_ids.length">
                 <dt class="text-muted-foreground">المشاريع</dt>
                 <dd class="font-medium">
-                  {{
-                    correspondence.project_ids.length
-                      ? namesByIds(correspondence.project_ids, projectOptions.data.value ?? [])
-                      : '—'
-                  }}
+                  <div class="flex flex-wrap gap-1.5">
+                    <Badge
+                      v-for="id in correspondence.project_ids"
+                      :key="id"
+                      variant="outline"
+                      class="max-w-full whitespace-normal break-words text-start"
+                    >
+                      {{ projectOptions.data.value?.find((option) => option.id === id)?.name ?? `#${id}` }}
+                    </Badge>
+                  </div>
                 </dd>
               </div>
               <div v-if="correspondence.tag_ids.length > 0">
@@ -223,7 +223,18 @@ const deleteMutation = useMutation({
               </div>
               <div v-if="correspondence.follow_ids.length > 0">
                 <dt class="text-muted-foreground">مسؤولي المتابعة</dt>
-                <dd class="font-medium">{{ namesByIds(correspondence.follow_ids, userOptions.data.value ?? []) }}</dd>
+                <dd class="font-medium">
+                  <div class="flex flex-wrap gap-1.5">
+                    <Badge
+                      v-for="id in correspondence.follow_ids"
+                      :key="id"
+                      variant="outline"
+                      class="max-w-full truncate border-transparent bg-primary/10 font-semibold text-primary"
+                    >
+                      {{ userOptions.data.value?.find((option) => option.id === id)?.name ?? `#${id}` }}
+                    </Badge>
+                  </div>
+                </dd>
               </div>
               <div v-if="correspondence.creator">
                 <dt class="text-muted-foreground">المنشئ</dt>
@@ -232,17 +243,20 @@ const deleteMutation = useMutation({
             </dl>
           </section>
 
-          <section class="space-y-2.5">
+          <section
+            v-if="correspondence.ref_no || correspondence.ref_date || correspondence.party_ref_no || correspondence.party_ref_date || correspondence.created_at || correspondence.updated_at"
+            class="space-y-2.5"
+          >
             <h4 class="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <Hash class="size-4" />
               الإشارات والتواريخ
             </h4>
-            <dl class="grid gap-3 text-sm break-words sm:grid-cols-2">
+            <dl :class="embedded ? 'grid gap-3 text-sm break-words' : 'grid gap-3 text-sm break-words sm:grid-cols-2'">
               <div v-if="correspondence.ref_no" class="min-w-0">
                 <dt class="text-muted-foreground">الإشارة</dt>
                 <dd dir="ltr" class="break-words text-end font-medium">{{ correspondence.ref_no }}</dd>
               </div>
-              <div>
+              <div v-if="correspondence.ref_date">
                 <dt class="text-muted-foreground">تاريخ الإشارة</dt>
                 <dd class="font-medium">{{ formatDate(correspondence.ref_date) }}</dd>
               </div>
@@ -273,7 +287,7 @@ const deleteMutation = useMutation({
               <ListChecks class="size-4" />
               المتابعة والتسلسل
             </h4>
-            <dl class="grid gap-3 text-sm break-words sm:grid-cols-2">
+            <dl :class="embedded ? 'grid gap-3 text-sm break-words' : 'grid gap-3 text-sm break-words sm:grid-cols-2'">
               <div v-if="correspondence.alert_after > 0" class="min-w-0">
                 <dt class="text-muted-foreground">التنبيه بعد</dt>
                 <dd class="font-medium">{{ correspondence.alert_after }} يوم</dd>
@@ -296,7 +310,7 @@ const deleteMutation = useMutation({
             </dl>
           </section>
 
-          <section v-if="correspondence.content || correspondence.notes" class="space-y-2.5 lg:col-span-2">
+          <section v-if="correspondence.content || correspondence.notes" class="space-y-2.5" :class="!embedded && 'lg:col-span-2'">
             <h4 class="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <AlignLeft class="size-4" />
               المحتوى والملاحظات
@@ -329,42 +343,12 @@ const deleteMutation = useMutation({
               >
                 <CorrespondenceCardContent :data="relatedCardData(parent)" />
               </Card>
-              <Tooltip text="التفاصيل">
-                <RouterLink
-                  :to="{ name: 'correspondence-details', params: { id: parent.id } }"
-                  target="_blank"
-                  rel="noopener"
-                  :class="buttonVariants({ variant: 'outline', size: 'icon' })"
-                  class="self-end sm:self-start"
-                  aria-label="التفاصيل"
-                >
-                  <Eye class="size-4" />
-                </RouterLink>
-              </Tooltip>
             </div>
           </div>
 
           <div class="space-y-2">
           <div class="flex flex-wrap items-center gap-2">
             <h3 class="flex-1 font-semibold">المراسلات الأبناء ({{ correspondence.children_count ?? 0 }})</h3>
-            <Button
-              v-if="correspondence.can_update"
-              variant="outline"
-              size="sm"
-              @click="createLinkedType = 'incoming'; createLinkedOpen = true"
-            >
-              <InboxIcon class="size-4" />
-              وارد جديد مرتبط
-            </Button>
-            <Button
-              v-if="correspondence.can_update"
-              variant="outline"
-              size="sm"
-              @click="createLinkedType = 'outgoing'; createLinkedOpen = true"
-            >
-              <OutboxIcon class="size-4" />
-              صادر جديد مرتبط
-            </Button>
           </div>
 
           <p
@@ -382,54 +366,16 @@ const deleteMutation = useMutation({
               >
                 <CorrespondenceCardContent :data="relatedCardData(child)" />
               </Card>
-              <Tooltip text="التفاصيل">
-                <RouterLink
-                  :to="{ name: 'correspondence-details', params: { id: child.id } }"
-                  target="_blank"
-                  rel="noopener"
-                  :class="buttonVariants({ variant: 'outline', size: 'icon' })"
-                  class="self-end sm:self-start"
-                  aria-label="التفاصيل"
-                >
-                  <Eye class="size-4" />
-                </RouterLink>
-              </Tooltip>
             </div>
           </div>
           </div>
         </div>
       </div>
 
-      <div class="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-        <StepsSection :key="correspondence.id" :correspondence-id="correspondence.id" :can-manage="correspondence.can_update" />
-      </div>
-
-      <div class="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-        <AttachmentsSection :key="`att-${correspondence.id}`" :correspondence-id="correspondence.id" :can-manage="correspondence.can_update" />
-      </div>
+      </template>
     </template>
 
-    <CorrespondenceFormDialog v-model:open="editOpen" :correspondence="correspondence ?? null" @saved="onCorrespondenceSaved" />
-
-    <CorrespondenceRelationsDialog v-model:open="relationsOpen" :correspondence-id="correspondenceId" />
-
-    <CorrespondenceFormDialog
-      v-if="correspondence"
-      v-model:open="duplicateOpen"
-      :correspondence="null"
-      :initial-type="correspondence.type"
-      :initial-create-defaults="duplicateDefaults(correspondence)"
-    />
-
-    <CorrespondenceFormDialog
-      v-if="correspondence"
-      v-model:open="createLinkedOpen"
-      :correspondence="null"
-      :initial-type="createLinkedType"
-      :initial-parents="[{ id: correspondence.id, title: correspondence.title }]"
-      :initial-create-defaults="linkedDefaults(correspondence, createLinkedType)"
-      @saved="onCorrespondenceSaved"
-    />
+    <CorrespondenceRelationsDialog v-model:open="relationsOpen" :correspondence-id="activeId" />
 
     <ConfirmDialog
       :open="confirmDelete"

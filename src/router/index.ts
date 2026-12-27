@@ -47,12 +47,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'سلسلة المراسلات', permission: 'correspondences.view' },
       },
       {
-        path: 'correspondences/:id',
-        name: 'correspondence-details',
-        component: () => import('@/views/correspondences/CorrespondenceDetailsPage.vue'),
-        meta: { title: 'تفاصيل المراسلة', permission: 'correspondences.view' },
-      },
-      {
         path: 'letters',
         name: 'letters',
         component: () => import('@/views/letters/LettersView.vue'),
