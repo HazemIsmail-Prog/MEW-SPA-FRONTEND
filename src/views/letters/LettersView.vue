@@ -585,13 +585,13 @@ const deleteMutation = useMutation({
       @load-more="fetchNextPage()"
     />
 
-    <Dialog v-model:open="dialogOpen" :title="editing ? 'تعديل كتاب صادر' : 'كتاب صادر جديد'" content-class="max-w-7xl overflow-hidden">
-      <div class="min-w-0 space-y-4 lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-4 lg:space-y-0">
-      <form id="letter-form" class="min-w-0 space-y-4" @submit.prevent="saveMutation.mutate()">
-        <div class="max-h-[60dvh] overflow-y-scroll space-y-4 pr-1 letter-form-scroll">
+    <Dialog v-model:open="dialogOpen" :title="editing ? 'تعديل كتاب صادر' : 'كتاب صادر جديد'" content-class="flex max-h-[92dvh] flex-col overflow-hidden w-[calc(100vw-2rem)] max-w-full">
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col space-y-4 lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-4 lg:space-y-0">
+      <form id="letter-form" class="flex min-h-0 min-w-0 flex-1 flex-col space-y-4" @submit.prevent="saveMutation.mutate()">
+        <div class="min-h-0 flex-1 overflow-y-auto space-y-4 pr-1 letter-form-scroll">
         <div class="space-y-4 rounded-lg border-2 border-dashed border-gray-400 shadow-md p-4">
           <p class="font-medium">المستلم</p>
-        <div class="grid gap-4 sm:grid-cols-[6rem_1fr_6rem_auto]">
+        <div class="grid gap-4 sm:grid-cols-[5rem_minmax(0,1fr)_5rem_auto]">
           <div class="space-y-2">
             <Label>اللقب</Label>
             <Input v-model="form.prefix" placeholder="اللقب" required />
@@ -622,7 +622,7 @@ const deleteMutation = useMutation({
           leave-from-class="opacity-100 translate-y-0"
           leave-to-class="opacity-0 -translate-y-2"
         >
-          <div v-if="showAttention" class="grid gap-4 sm:grid-cols-[6rem_1fr_6rem]">
+          <div v-if="showAttention" class="grid gap-4 sm:grid-cols-[5rem_minmax(0,1fr)_5rem]">
           <div class="space-y-2">
             <Label>لقب عناية</Label>
             <Input v-model="form.attention_prefix" placeholder="لقب عناية" :required="showAttention" />
@@ -706,7 +706,7 @@ const deleteMutation = useMutation({
                   v-for="(_cell, cellIndex) in row"
                   :key="cellIndex"
                   v-model="section.rows[rowIndex]![cellIndex]"
-                  :class="rowIndex === 0 ? 'bg-muted/60 font-medium' : undefined"
+                  :class="rowIndex === 0 ? 'min-w-0 bg-muted/60 font-medium' : 'min-w-0'"
                   :placeholder="rowIndex === 0 ? 'عنوان العمود' : 'خلية'"
                   :aria-label="`خلية صف ${rowIndex + 1} عمود ${cellIndex + 1}`"
                 />
@@ -770,37 +770,39 @@ const deleteMutation = useMutation({
           </div>
         </div>
       </form>
-      <aside class="hidden min-w-0 lg:block">
-        <div class="space-y-2">
+      <aside class="hidden min-h-0 min-w-0 lg:flex">
+        <div class="flex min-h-0 flex-1 flex-col space-y-2">
           <p class="text-sm font-medium text-muted-foreground">معاينة سريعة (داخلي)</p>
-          <div class="max-h-[60dvh] overflow-y-auto rounded-md border bg-muted/40 p-2">
+          <div class="min-h-0 flex-1 overflow-y-auto rounded-md border bg-muted/40 p-2">
             <LetterQuickPreview :letter="previewLetter" />
           </div>
         </div>
       </aside>
       </div>
       <template #footer>
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <Label for="letter-pages">عدد الصفحات</Label>
+        <div class="flex flex-wrap items-stretch gap-2">
+          <div class="flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-2 sm:basis-auto">
+            <Label for="letter-pages" class="shrink-0">عدد الصفحات</Label>
             <Select
               id="letter-pages"
               v-model="form.preferred_pages"
-              class="w-44"
+              class="w-36 shrink-0 sm:w-44"
               :options="[
                 { value: 'auto', label: 'تلقائي' },
                 ...Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
               ]"
             />
             <FieldError :message="errors.preferred_pages?.[0]" />
-            <div v-if="editing && auth.hasPermission('letters.change-author')" class="flex items-center gap-2">
-              <Label for="letter-author">منشئ</Label>
-              <UserSelect id="letter-author" v-model="form.user_id" placeholder="اختر المنشئ" />
+            <div v-if="editing && auth.hasPermission('letters.change-author')" class="flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-auto">
+              <Label for="letter-author" class="shrink-0">منشئ</Label>
+              <div class="min-w-0 flex-1 sm:w-44 sm:flex-none">
+                <UserSelect id="letter-author" v-model="form.user_id" placeholder="اختر المنشئ" />
+              </div>
             </div>
           </div>
-          <div class="flex items-center gap-2">
-            <Button type="button" variant="outline" @click="dialogOpen = false">إلغاء</Button>
-          <Button type="submit" form="letter-form" :disabled="saveMutation.isPending.value">
+          <div class="flex basis-full items-center gap-2 sm:basis-auto">
+            <Button type="button" variant="outline" @click="dialogOpen = false" class="w-full sm:w-auto">إلغاء</Button>
+          <Button type="submit" form="letter-form" :disabled="saveMutation.isPending.value" class="w-full sm:w-auto">
             {{ editing ? 'حفظ الكتاب الصادر' : 'إنشاء الكتاب الصادر' }}
           </Button>
         </div>
