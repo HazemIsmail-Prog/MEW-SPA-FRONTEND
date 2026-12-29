@@ -115,7 +115,7 @@ function removeChip(id: string | number): void {
             />
           </span>
         </template>
-        <span v-else class="truncate text-muted-foreground">{{ props.placeholder }}</span>
+        <span v-else class="min-w-0 break-words text-muted-foreground">{{ props.placeholder }}</span>
         <ChevronDown class="ms-auto size-4 shrink-0 opacity-50" />
       </button>
     </PopoverTrigger>
@@ -161,7 +161,7 @@ function removeChip(id: string | number): void {
             >
               <Check v-if="model.includes(option.id)" class="size-3" />
             </span>
-            <span class="truncate">{{ option.label }}</span>
+            <span class="min-w-0 break-words">{{ option.label }}</span>
           </button>
           <p v-if="filtered.length === 0" class="px-2 py-3 text-sm text-muted-foreground">لا توجد نتائج</p>
         </div>

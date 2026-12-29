@@ -91,9 +91,9 @@ function onSearchKeydown(event: KeyboardEvent): void {
         :id="props.id"
         type="button"
         :disabled="props.disabled"
-        class="flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <span class="truncate" :class="!selectedLabel && 'text-muted-foreground'">
+        <span class="min-w-0 break-words" :class="!selectedLabel && 'text-muted-foreground'">
           {{ selectedLabel ?? props.placeholder }}
         </span>
         <span class="flex shrink-0 items-center gap-1">
@@ -143,7 +143,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
             @mouseenter="activeIndex = index"
             @click="selectOption(option)"
           >
-            <span class="truncate">{{ option.name }}</span>
+            <span class="min-w-0 break-words">{{ option.name }}</span>
             <span v-if="String(option.id) === model" class="absolute end-2 flex size-3.5 items-center justify-center">
               <Check class="size-4" />
             </span>

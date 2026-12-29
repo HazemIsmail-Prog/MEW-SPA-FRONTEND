@@ -129,7 +129,7 @@ function clearGroup(ids: number[]): void {
             />
             <span class="min-w-0">
               <span class="block">{{ option.label }}</span>
-              <span class="block truncate text-xs text-muted-foreground" dir="ltr">{{ option.name }}</span>
+              <span class="block break-words text-xs text-muted-foreground" dir="ltr">{{ option.name }}</span>
             </span>
           </label>
         </div>

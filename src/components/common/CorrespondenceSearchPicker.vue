@@ -109,10 +109,10 @@ function optionDate(option: CorrespondenceOption): string | null {
       <button
         type="button"
         :disabled="props.disabled"
-        class="flex h-9 w-full items-center gap-2 whitespace-nowrap rounded-md border border-dashed border-input bg-background px-3 py-2 text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex min-h-9 w-full items-center gap-2 rounded-md border border-dashed border-input bg-background px-3 py-2 text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Plus class="size-4 shrink-0" />
-        <span class="truncate">{{ props.placeholder }}</span>
+        <span class="min-w-0 break-words">{{ props.placeholder }}</span>
       </button>
     </PopoverTrigger>
     <PopoverPortal>
@@ -166,7 +166,7 @@ function optionDate(option: CorrespondenceOption): string | null {
                     >
                       {{ option.type === 'incoming' ? 'وارد' : 'صادر' }}
                     </span>
-                    <span v-if="option.party_name" class="max-w-44 truncate">{{ option.party_name }}</span>
+                    <span v-if="option.party_name" class="break-words">{{ option.party_name }}</span>
                     <span v-if="optionDate(option)">{{ formatDate(optionDate(option)) }}</span>
                     <span v-if="option.children_count">الأبناء {{ option.children_count }}</span>
                   </span>
