@@ -16,7 +16,6 @@ import { computed, ref, useId, watch } from "vue";
 import { toast } from "vue-sonner";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import Button from "@/components/ui/button/Button.vue";
-import Dialog from "@/components/ui/dialog/Dialog.vue";
 import Input from "@/components/ui/input/Input.vue";
 
 import { api, errorMessage } from "@/lib/api";
@@ -243,18 +242,6 @@ const STATUS_LABELS: Record<AttachmentItem["status"], string> = {
 const downloadingId = ref<number | null>(null);
 const viewingId = ref<number | null>(null);
 
-const viewerOpen = ref(false);
-const viewerAttachment = ref<AttachmentItem | null>(null);
-const viewerUrl = ref<string | null>(null);
-const viewerIsPdf = computed(
-  () => (viewerAttachment.value?.extension ?? "").toLowerCase() === "pdf",
-);
-
-function onViewerOpenChange(open: boolean): void {
-  viewerOpen.value = open;
-  if (!open) viewerUrl.value = null;
-}
-
 async function viewAttachment(attachment: AttachmentItem): Promise<void> {
   if (viewingId.value !== null) return;
   viewingId.value = attachment.id;
@@ -264,9 +251,8 @@ async function viewAttachment(attachment: AttachmentItem): Promise<void> {
       `/api/v1/correspondences/${props.correspondenceId}/attachments/${attachment.id}/download`,
       { params: { inline: 1 } },
     );
-    viewerAttachment.value = attachment;
-    viewerUrl.value = data.data.url;
-    viewerOpen.value = true;
+    const opened = window.open(data.data.url, "_blank");
+    if (!opened) window.location.href = data.data.url;
   } catch (error) {
     toast.error(errorMessage(error));
   } finally {
@@ -1279,35 +1265,6 @@ async function cancelRow(row: QueueRow): Promise<void> {
         </Button>
       </div>
     </div>
-
-    <Dialog
-      v-model:open="viewerOpen"
-      :title="viewerAttachment?.description"
-      content-class="flex h-[92dvh] max-h-[92dvh] max-w-6xl flex-col gap-3 overflow-hidden"
-      @update:open="onViewerOpenChange"
-    >
-      <div
-        v-if="viewerUrl"
-        class="min-h-0 flex-1 overflow-hidden rounded-md bg-muted/40"
-      >
-        <iframe
-          v-if="viewerIsPdf"
-          :src="viewerUrl"
-          class="h-full w-full"
-          :title="viewerAttachment?.description"
-        />
-        <div
-          v-else
-          class="flex h-full items-center justify-center overflow-auto p-4"
-        >
-          <img
-            :src="viewerUrl"
-            :alt="viewerAttachment?.description"
-            class="max-h-full max-w-full object-contain"
-          />
-        </div>
-      </div>
-    </Dialog>
 
     <ConfirmDialog
       :open="deleting !== null"
