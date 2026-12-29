@@ -81,6 +81,7 @@ function toggle(id: string | number): void {
   } else {
     model.value = [...model.value, id]
   }
+  query.value = ''
 }
 
 function removeChip(id: string | number): void {

@@ -71,6 +71,41 @@ describe('MultiSelect', () => {
     document.body.innerHTML = ''
   })
 
+  it('clears the search input after each selection', async () => {
+    const wrapper = mount(MultiSelect, {
+      attachTo: document.body,
+      props: {
+        modelValue: [] as number[],
+        options: [
+          { id: 1, label: 'Alpha' },
+          { id: 2, label: 'Beta' },
+        ],
+        placeholder: 'اختر…',
+      },
+    })
+
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+
+    const searchInput = document.querySelector<HTMLInputElement>('input[placeholder="بحث…"]')
+    expect(searchInput).not.toBeNull()
+    if (!searchInput) return
+
+    searchInput.value = 'alp'
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+    expect(searchInput.value).toBe('alp')
+
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flushPromises()
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([1])
+    expect(searchInput.value).toBe('')
+
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
+
   it('shows the placeholder when nothing is selected', () => {
     const wrapper = mount(MultiSelect, {
       props: {
