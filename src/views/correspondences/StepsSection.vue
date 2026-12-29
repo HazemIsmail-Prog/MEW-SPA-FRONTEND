@@ -246,7 +246,7 @@ function onDrop(target: StepItem): void {
       </li>
     </ol>
 
-    <form v-if="canManage" class="space-y-2" @submit.prevent="addMutation.mutate()">
+    <form v-if="canManage && !isPending" class="space-y-2" @submit.prevent="addMutation.mutate()">
       <Textarea
         v-model="newAction"
         :class="compact ? 'max-h-32 overflow-y-auto' : ''"

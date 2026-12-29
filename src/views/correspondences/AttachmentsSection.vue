@@ -1181,7 +1181,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
     </p>
 
     <div
-      v-if="canManage && compact"
+      v-if="canManage && !isPending && compact"
       class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-2 transition-colors"
       :class="
         dragOver
@@ -1227,7 +1227,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
     </div>
 
     <div
-      v-if="canManage && !compact"
+      v-if="canManage && !isPending && !compact"
       class="rounded-lg border border-dashed transition-colors"
       :class="
         dragOver
