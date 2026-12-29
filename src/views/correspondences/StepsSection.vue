@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { ArrowDown, ArrowUp, CalendarDays, GripVertical, Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, CalendarDays, GripVertical, Loader2, Pencil, Plus, Trash2 } from 'lucide-vue-next'
 import { ref } from 'vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import FieldError from '@/components/common/FieldError.vue'
 import Button from '@/components/ui/button/Button.vue'
 import Input from '@/components/ui/input/Input.vue'
-import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
 import Textarea from '@/components/ui/textarea/Textarea.vue'
 import { api, errorMessage, fieldErrors } from '@/lib/api'
 import { cn, formatDate, kuwaitTodayKey } from '@/lib/utils'
@@ -143,9 +142,9 @@ function onDrop(target: StepItem): void {
   <section class="@container space-y-3" :class="compact && 'text-sm'">
     <h3 class="font-semibold">إجراءات المتابعة</h3>
 
-    <div v-if="isPending" class="space-y-2">
-      <Skeleton class="h-16 w-full" />
-      <Skeleton class="h-16 w-full" />
+    <div v-if="isPending" class="flex items-center justify-center gap-2 py-6 text-muted-foreground" role="status" aria-label="جارٍ تحميل الإجراءات">
+      <Loader2 class="size-5 animate-spin" />
+      <span class="text-sm">جارٍ التحميل…</span>
     </div>
 
     <p v-else-if="(steps?.length ?? 0) === 0" class="rounded-md border border-dashed py-6 text-center text-sm text-muted-foreground">

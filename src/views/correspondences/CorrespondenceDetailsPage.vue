@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { AlertTriangle, AlignLeft, Building2, Copy, Hash, ListChecks, Trash2, Waypoints } from 'lucide-vue-next'
+import { AlertTriangle, AlignLeft, Building2, Copy, Hash, ListChecks, Loader2, Trash2, Waypoints } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -9,7 +9,6 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Badge from '@/components/ui/badge/Badge.vue'
 import Button from '@/components/ui/button/Button.vue'
 import Card from '@/components/ui/card/Card.vue'
-import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
 import { api, errorMessage } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import { formatDate } from '@/lib/utils'
@@ -38,12 +37,27 @@ const auth = useAuthStore()
 
 const activeId = computed(() => props.correspondenceId ?? Number(route.params.id))
 
+// The panel is opened from a list card whose data is already loaded, so
+// seed the details query with that cached list item and render it
+// immediately; the fresh detail fetch still replaces it in the
+// background. Steps/attachments keep their own spinners meanwhile.
+function findCachedListItem(id: number): CorrespondenceItem | undefined {
+  for (const prefix of [['correspondences'], ['correspondence-thread']] as const) {
+    for (const [, cached] of queryClient.getQueriesData<{ pages?: { data: CorrespondenceItem[] }[] }>({ queryKey: [...prefix] })) {
+      const found = cached?.pages?.flatMap((page) => page.data).find((item) => item.id === id)
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
 const { data: correspondence, isPending, isError } = useQuery({
   queryKey: computed(() => ['correspondence', activeId.value]),
   queryFn: async () => {
     const { data } = await api.get<Single<CorrespondenceItem>>(`/api/v1/correspondences/${activeId.value}`)
     return data.data
   },
+  placeholderData: () => findCachedListItem(activeId.value),
   enabled: computed(() => Number.isFinite(activeId.value) && activeId.value > 0),
 })
 
@@ -130,10 +144,9 @@ const deleteMutation = useMutation({
       </div>
     </div>
 
-    <div v-if="isPending" class="space-y-2">
-      <Skeleton class="h-6 w-1/3" />
-      <Skeleton class="h-32 w-full" />
-      <Skeleton class="h-48 w-full" />
+    <div v-if="isPending" class="flex items-center justify-center gap-2 py-10 text-muted-foreground" role="status" aria-label="جارٍ تحميل المراسلة">
+      <Loader2 class="size-6 animate-spin" />
+      <span class="text-sm">جارٍ تحميل المراسلة…</span>
     </div>
 
     <EmptyState

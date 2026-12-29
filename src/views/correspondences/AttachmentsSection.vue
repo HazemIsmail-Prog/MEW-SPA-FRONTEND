@@ -18,7 +18,7 @@ import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import Button from "@/components/ui/button/Button.vue";
 import Dialog from "@/components/ui/dialog/Dialog.vue";
 import Input from "@/components/ui/input/Input.vue";
-import Skeleton from "@/components/ui/skeleton/Skeleton.vue";
+
 import { api, errorMessage } from "@/lib/api";
 import {
   ALLOWED_ATTACHMENT_EXTENSIONS,
@@ -1165,11 +1165,12 @@ async function cancelRow(row: QueueRow): Promise<void> {
 
     <div
       v-else-if="isPending"
-      class="space-y-2"
+      class="flex items-center justify-center gap-2 py-6 text-muted-foreground"
+      role="status"
       aria-label="جارٍ تحميل المرفقات"
     >
-      <Skeleton class="h-14 w-full" />
-      <Skeleton v-if="!compact" class="h-14 w-full" />
+      <Loader2 class="size-5 animate-spin" />
+      <span class="text-sm">جارٍ التحميل…</span>
     </div>
 
     <p

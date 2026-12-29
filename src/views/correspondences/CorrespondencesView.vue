@@ -680,13 +680,13 @@ function clearFilters(): void {
     <aside
       :class="
         cn(
-          'fixed inset-0 z-50 overflow-y-auto bg-card lg:sticky lg:inset-auto lg:top-20 lg:z-auto lg:block lg:shrink-0 lg:overflow-hidden lg:transition-[width] lg:duration-[250ms] lg:ease-out',
+          'fixed inset-0 z-50 overflow-y-auto bg-card lg:sticky lg:inset-auto lg:top-20 lg:z-auto lg:block lg:h-[calc(100vh-6rem)] lg:shrink-0 lg:overflow-hidden lg:transition-[width] lg:duration-[250ms] lg:ease-out',
           panelOpen ? 'lg:w-[calc(30%-0.45rem)] panel-open' : 'lg:w-0 panel-closing',
           !panelMounted && 'pointer-events-none max-lg:hidden',
         )
       "
     >
-      <div v-if="panelMounted" class="min-h-full lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:rounded-xl lg:border lg:bg-card lg:shadow-sm">
+      <div v-if="panelMounted" class="h-full lg:overflow-y-auto lg:rounded-xl lg:border lg:bg-card lg:shadow-sm">
         <div class="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-card px-4 py-3">
           <h3 class="font-semibold">{{ panelTitle }}</h3>
           <Button
