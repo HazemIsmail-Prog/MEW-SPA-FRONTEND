@@ -67,6 +67,9 @@ const { data: attachments, isPending } = useQuery({
       ? 1000
       : false;
   },
+  // Never reuse cached attachments: every panel open fetches the current version.
+  staleTime: 0,
+  gcTime: 0,
 });
 
 // Toast once when a file transitions into the failed state while watching.

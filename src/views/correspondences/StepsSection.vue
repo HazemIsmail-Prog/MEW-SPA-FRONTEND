@@ -26,6 +26,9 @@ const { data: steps, isPending } = useQuery({
     const { data } = await api.get<{ data: StepItem[] }>(`/api/v1/correspondences/${props.correspondenceId}/steps`)
     return data.data
   },
+  // Never reuse cached steps: every panel open fetches the current version.
+  staleTime: 0,
+  gcTime: 0,
 })
 
 function invalidate(): void {
