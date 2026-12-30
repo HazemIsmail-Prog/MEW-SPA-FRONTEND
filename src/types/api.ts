@@ -107,6 +107,7 @@ export interface CorrespondenceSummaryRef {
   party_ref_date?: string | null
   followers?: { id: number; name: string }[]
   alertable?: boolean
+  incomplete_attachments_count?: number
   completed_steps_count?: number
   pending_steps_count?: number
   steps_progress?: { completed: number; pending: number; total: number }
@@ -129,6 +130,7 @@ export interface CorrespondenceChildRef {
   party_ref_date: string | null
   followers: { id: number; name: string }[]
   alertable?: boolean
+  incomplete_attachments_count?: number
   completed_steps_count?: number
   pending_steps_count?: number
   steps_progress?: { completed: number; pending: number; total: number }
@@ -149,6 +151,7 @@ export interface CorrespondenceCardData {
   partyRefDate: string | null
   followerNames: string[]
   alertable: boolean
+  incompleteAttachmentsCount?: number
   pendingSteps: { id: number; action: string }[]
   stepsProgress?: { completed: number; pending: number; total: number }
 }
@@ -180,6 +183,7 @@ export interface CorrespondenceItem {
   children?: CorrespondenceChildRef[]
   children_count?: number
   attachments_count?: number
+  incomplete_attachments_count?: number
   completed_steps_count?: number
   pending_steps_count?: number
   steps_total_count?: number

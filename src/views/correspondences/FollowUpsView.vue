@@ -49,6 +49,7 @@ function cardData(correspondence: CorrespondenceItem): CorrespondenceCardData {
       (followerId) => followerNameById.value.get(followerId) ?? `#${followerId}`,
     ),
     alertable: correspondence.alertable,
+    incompleteAttachmentsCount: Number(correspondence.incomplete_attachments_count ?? 0),
     pendingSteps: correspondence.uncompleted_steps ?? [],
     stepsProgress: correspondence.steps_progress,
   }
@@ -74,6 +75,21 @@ const { data: correspondences, isPending, isError, hasNextPage, isFetchingNextPa
     initialPageParam: 1,
     getNextPageParam: (lastPage) =>
       lastPage.meta.current_page < lastPage.meta.last_page ? lastPage.meta.current_page + 1 : undefined,
+    // Keep polling while any visible card has uncompleted attachments
+    // so its badge clears by itself once they finish on the server.
+    refetchInterval: (query) => {
+      const pages = query.state.data?.pages ?? []
+      const hasIncomplete = pages.some((page) =>
+        page.data.some(
+          (item) =>
+            Number(item.incomplete_attachments_count ?? 0) > 0 ||
+            (item.children ?? []).some(
+              (child) => Number(child.incomplete_attachments_count ?? 0) > 0,
+            ),
+        ),
+      )
+      return hasIncomplete ? 5000 : false
+    },
     enabled: computed(() => userId.value !== null),
   })
 

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import {
+  AlertTriangle,
   Check,
   Download,
   Eye,
   FileUp,
-  Info,
   Loader2,
   Pencil,
   Trash2,
@@ -15,7 +15,9 @@ import {
 import { computed, ref, useId, watch } from "vue";
 import { toast } from "vue-sonner";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
+import WorkerDownAlert from "@/components/common/WorkerDownAlert.vue";
 import Button from "@/components/ui/button/Button.vue";
+import { useWorkerDownAlert } from "@/composables/useWorkerDownAlert";
 import Input from "@/components/ui/input/Input.vue";
 
 import { api, errorMessage } from "@/lib/api";
@@ -29,6 +31,10 @@ import {
   validateAttachmentFile,
 } from "@/lib/attachments";
 import { useAuthStore } from "@/stores/auth";
+import {
+  UPLOAD_STEP_LABELS as UPLOAD_STEPS,
+  useUploadsStore,
+} from "@/stores/uploads";
 import type { AttachmentItem } from "@/types/api";
 
 const props = withDefaults(
@@ -95,8 +101,10 @@ function invalidate(): void {
   void queryClient.invalidateQueries({
     queryKey: ["correspondence-attachments", props.correspondenceId],
   });
-  // Keep the attachments counter on the correspondence card up to date.
+  // Keep the attachments counters on correspondence cards up to date
+  // (the incomplete-attachments pill on the list and follow-ups).
   void queryClient.invalidateQueries({ queryKey: ["correspondences"] });
+  void queryClient.invalidateQueries({ queryKey: ["follow-ups"] });
   void queryClient.invalidateQueries({
     queryKey: ["correspondence", props.correspondenceId],
   });
@@ -152,6 +160,12 @@ const deleting = ref<AttachmentItem | null>(null);
 
 const deleteMutation = useMutation({
   mutationFn: async (attachment: AttachmentItem) => {
+    // An in-progress upload must be aborted first so its S3 multipart
+    // upload is cleaned up instead of orphaned parts.
+    if (attachment.status === "uploading") {
+      await cancelAttachmentUpload(props.correspondenceId, attachment.id);
+      return;
+    }
     await api.delete(
       `/api/v1/correspondences/${props.correspondenceId}/attachments/${attachment.id}`,
     );
@@ -176,21 +190,38 @@ interface QueueRow {
   controller: AbortController | null;
   retryable?: boolean;
   uploadProgress: number;
+  // Index into UPLOAD_STEPS of the step currently running; steps
+  // before it are done, steps after it are still pending.
+  stage: number;
 }
+
+
 
 const queue = ref<QueueRow[]>([]);
 const dragOver = ref(false);
 
-// Saved rows already represented by a queue row are hidden, so a file shows
-// exactly one row in the single list: the queue row transforms in place
-// (queued → uploading → processing → error) and the saved row takes over
-// only when the file becomes ready.
+// Mirror in-flight uploads into the uploads store backing the
+// section summary. Updates are pushed directly by the upload engine
+// (not via a watcher), so tracking stays live even after this
+// section unmounts — navigating to another route or switching
+// correspondence does not stop the upload closure from reporting
+// progress to the store.
+const uploadsStore = useUploadsStore();
+
+// Saved rows already represented by a queue row (or by a rehydrated
+// server upload in the summary) are hidden, so a file shows exactly
+// one row in the single list: the queue row transforms in place
+// (queued → uploading → processing → error) and the saved row takes
+// over only when the file becomes ready.
 const visibleAttachments = computed(() => {
   const trackedIds = new Set(
     queue.value
       .filter((row) => row.attachmentId !== null)
       .map((row) => row.attachmentId as number),
   );
+  for (const item of uploadsStore.items) {
+    if (item.attachmentId !== null) trackedIds.add(item.attachmentId);
+  }
   return (attachments.value ?? []).filter(
     (attachment) => !trackedIds.has(attachment.id),
   );
@@ -199,6 +230,61 @@ const visibleAttachments = computed(() => {
 const totalCount = computed(
   () => visibleAttachments.value.length + queue.value.length,
 );
+
+function syncUpload(row: QueueRow): void {
+  uploadsStore.upsert({
+    key: row.key,
+    correspondenceId: props.correspondenceId,
+    attachmentId: row.attachmentId,
+    fileName: row.file.name,
+    description: row.description,
+    phase: row.phase,
+    stage: row.stage,
+    progress: row.uploadProgress,
+  });
+}
+
+function setStage(row: QueueRow, stage: number): void {
+  row.stage = stage;
+  syncUpload(row);
+}
+
+// The section summary lists this correspondence's in-flight
+// uploads, with worker-down detection and the same warnings.
+const sectionActiveItems = computed(() =>
+  uploadsStore.activeItems.filter(
+    (item) => item.correspondenceId === props.correspondenceId,
+  ),
+);
+
+const sectionProcessingItems = computed(() =>
+  sectionActiveItems.value.filter((item) => item.phase === "processing"),
+);
+
+const { showWorkerAlert: showSectionWorkerAlert } =
+  useWorkerDownAlert(sectionProcessingItems);
+
+const hasSectionBrowserDependentUpload = computed(() =>
+  sectionActiveItems.value.some(
+    (item) => item.phase === "queued" || item.phase === "uploading",
+  ),
+);
+
+const hasSectionErrorUpload = computed(() =>
+  sectionActiveItems.value.some((item) => item.phase === "error"),
+);
+
+const cancellingUploadKey = ref<string | null>(null);
+
+async function cancelTrackedUpload(key: string): Promise<void> {
+  if (cancellingUploadKey.value !== null) return;
+  cancellingUploadKey.value = key;
+  try {
+    await uploadsStore.cancel(key);
+  } finally {
+    cancellingUploadKey.value = null;
+  }
+}
 
 function serverAttachmentForRow(row: QueueRow): AttachmentItem | undefined {
   return attachments.value?.find((a) => a.id === row.attachmentId);
@@ -214,22 +300,6 @@ function isProcessingRow(row: QueueRow): boolean {
     serverAttachmentForRow(row)?.status === "processing"
   );
 }
-
-// Parts upload browser-direct to S3, so only the final verification
-// runs server-side after the browser-side transfer is complete. The
-// safe-to-leave banner shows once nothing depends on this tab anymore;
-// error/cancelled rows do not block the other files.
-const hasBackgroundProcessing = computed(() => {
-  const anyProcessing =
-    queue.value.some((row) => row.phase === "processing") ||
-    (attachments.value ?? []).some((a) => a.status === "processing");
-  if (!anyProcessing) return false;
-  return !queue.value.some(
-    (row) =>
-      row.phase === "uploading" ||
-      (row.phase === "queued" && !isProcessingRow(row)),
-  );
-});
 
 const ACCEPT_ATTRIBUTE = ALLOWED_ATTACHMENT_EXTENSIONS.map(
   (ext) => `.${ext}`,
@@ -289,6 +359,7 @@ async function downloadAttachment(attachment: AttachmentItem): Promise<void> {
 
 function dismissRow(key: string): void {
   queue.value = queue.value.filter((row) => row.key !== key);
+  uploadsStore.remove(key);
 }
 
 
@@ -303,14 +374,17 @@ watch(attachments, (rows) => {
     const serverRow = rows.find((a) => a.id === row.attachmentId);
     if (!serverRow) continue;
     if (serverRow.status === "ready") {
+      setStage(row, 5);
       invalidate();
       dismissRow(row.key);
     } else if (serverRow.status === "failed") {
       row.phase = "error";
       row.error = serverRow.failure_reason ?? "فشل التحقق من الملف";
       row.retryable = true;
+      syncUpload(row);
     } else if (serverRow.status === "processing" && row.phase === "queued") {
       row.phase = "processing";
+      setStage(row, 4);
     }
   }
 });
@@ -319,11 +393,110 @@ watch(attachments, (rows) => {
 
 
 
+// Rehydrate the summary from server-side attachments that are
+// still uncompleted but have no local queue row — e.g. after a page
+// refresh or when revisiting this correspondence in a new session.
+// The in-memory local queue cannot survive that, but the server rows
+// (uploading/processing/failed) can, and every visit re-fetches them
+// (staleTime/gcTime are 0), so the summary reappears as long as any
+// attachment is unfinished. Rows owned by a local queue entry are
+// skipped: that row already drives the store entry. Cancelling a
+// rehydrated row has no local file to abort or retry, so it deletes
+// the server attachment (aborting the multipart upload first while
+// still uploading) and drops the summary entry.
+function serverUploadKey(attachmentId: number): string {
+  return `server-attachment-${attachmentId}`;
+}
+
+async function cancelServerAttachment(attachment: AttachmentItem): Promise<void> {
+  try {
+    if (attachment.status === "uploading") {
+      await cancelAttachmentUpload(props.correspondenceId, attachment.id);
+    } else {
+      await api.delete(
+        `/api/v1/correspondences/${props.correspondenceId}/attachments/${attachment.id}`,
+      );
+    }
+  } catch {
+    // The server row may already be finished or gone; drop the local
+    // summary entry regardless and let the refetch reconcile.
+  }
+  uploadsStore.remove(serverUploadKey(attachment.id));
+  invalidate();
+}
+
+watch(attachments, (rows) => {
+  if (!rows) return;
+  const unfinishedIds = new Set<number>();
+
+  for (const attachment of rows) {
+    if (attachment.status === "ready") continue;
+    unfinishedIds.add(attachment.id);
+    if (queue.value.some((row) => row.attachmentId === attachment.id)) continue;
+
+    const phase: QueuePhase =
+      attachment.status === "uploading"
+        ? "uploading"
+        : attachment.status === "processing"
+          ? "processing"
+          : "error";
+    const stage =
+      phase === "uploading"
+        ? attachment.upload_progress >= 100
+          ? 3
+          : 2
+        : attachment.upload_progress >= 100 || phase === "processing"
+          ? 4
+          : 2;
+    const updatedAt = attachment.updated_at
+      ? Date.parse(attachment.updated_at)
+      : Number.NaN;
+
+    const existing = uploadsStore.items.find(
+      (item) => item.attachmentId === attachment.id,
+    );
+    uploadsStore.upsert({
+      key: existing?.key ?? serverUploadKey(attachment.id),
+      correspondenceId: props.correspondenceId,
+      attachmentId: attachment.id,
+      fileName: attachment.original_name || attachment.description,
+      description: attachment.description,
+      phase,
+      stage,
+      progress: phase === "processing" ? 100 : attachment.upload_progress,
+      processingSince:
+        phase === "processing" && Number.isFinite(updatedAt)
+          ? updatedAt
+          : undefined,
+      cancel: () => cancelServerAttachment(attachment),
+    });
+  }
+
+  // Drop rehydrated entries whose server row finished (ready) or
+  // disappeared (deleted/cancelled) since the previous fetch, and
+  // refresh the correspondence lists so the card's
+  // incomplete-attachments pill clears as soon as the last
+  // attachment completes in the background.
+  let removedRehydrated = false;
+  for (const item of [...uploadsStore.items]) {
+    if (
+      item.key.startsWith("server-attachment-") &&
+      item.correspondenceId === props.correspondenceId &&
+      item.attachmentId !== null &&
+      !unfinishedIds.has(item.attachmentId)
+    ) {
+      uploadsStore.remove(item.key);
+      removedRehydrated = true;
+    }
+  }
+  if (removedRehydrated) invalidate();
+});
+
 // Parts are uploaded browser-direct to S3 with presigned URLs: no
 // request passes through the PHP server, no server-side staging or
 // part jobs wait in the queue. The server only completes the
 // multipart upload and verifies the file afterwards.
-const DIRECT_UPLOAD_CONCURRENCY = 6;
+const DIRECT_UPLOAD_CONCURRENCY = 8;
 const PART_URL_BATCH = 100;
 
 interface DirectUploadStatus {
@@ -411,6 +584,64 @@ function putPart(
   });
 }
 
+// A single failed part must not fail a multi-GB upload: transient
+// failures (network drop, 5xx, throttling) retry the same part a few
+// times with backoff before the row is marked as failed.
+const PART_RETRY_ATTEMPTS = 3;
+const PART_RETRY_DELAYS_MS = [500, 1500, 4000];
+
+function isRetryablePartError(error: unknown): boolean {
+  if (error instanceof DOMException) return false;
+  if (!(error instanceof Error)) return false;
+  if (error.message === "Uploaded part failed") return true;
+  const status = Number(
+    error.message.match(/Uploaded part failed \((\d+)\)/)?.[1],
+  );
+  return status >= 500 || status === 408 || status === 429;
+}
+
+function waitForPartRetry(row: QueueRow, delayMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, delayMs);
+    row.controller?.signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException("Upload aborted", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+}
+
+async function putPartWithRetry(
+  row: QueueRow,
+  url: string,
+  body: Blob,
+  onLoad: (loaded: number) => void,
+): Promise<void> {
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < PART_RETRY_ATTEMPTS; attempt++) {
+    if (row.controller?.signal.aborted) {
+      throw new DOMException("Upload aborted", "AbortError");
+    }
+    try {
+      await putPart(row, url, body, onLoad);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!isRetryablePartError(error) || attempt + 1 >= PART_RETRY_ATTEMPTS) {
+        throw error;
+      }
+      onLoad(0);
+      await waitForPartRetry(row, PART_RETRY_DELAYS_MS[attempt] ?? 4000);
+    }
+  }
+
+  throw lastError ?? new Error("Uploaded part failed");
+}
+
 async function uploadMissingParts(
   row: QueueRow,
   plan: PartPlan,
@@ -428,10 +659,14 @@ async function uploadMissingParts(
   const publishProgress = (): void => {
     let loaded = completedBytes;
     for (const bytes of inFlight.values()) loaded += bytes;
-    row.uploadProgress =
+    const next =
       row.file.size > 0
         ? Math.min(100, Math.round((loaded / row.file.size) * 100))
         : 0;
+    if (next !== row.uploadProgress) {
+      row.uploadProgress = next;
+      syncUpload(row);
+    }
   };
   publishProgress();
 
@@ -449,7 +684,7 @@ async function uploadMissingParts(
           start,
           start + partByteSize(row, part.part_number, plan.partSize),
         );
-        await putPart(row, part.url, body, (loaded) => {
+        await putPartWithRetry(row, part.url, body, (loaded) => {
           inFlight.set(part.part_number, loaded);
           publishProgress();
         });
@@ -471,6 +706,7 @@ async function runUpload(row: QueueRow): Promise<void> {
   row.phase = "uploading";
   row.error = null;
   row.uploadProgress = 0;
+  setStage(row, 1);
 
   try {
     if (!row.attachmentId) {
@@ -489,12 +725,14 @@ async function runUpload(row: QueueRow): Promise<void> {
 
     const status = await fetchDirectStatus(row.attachmentId);
     if (status.status === "ready") {
+      setStage(row, 5);
       invalidate();
       dismissRow(row.key);
       return;
     }
     if (status.status === "processing") {
       row.phase = "processing";
+      setStage(row, 4);
       row.uploadProgress = 100;
       invalidate();
       return;
@@ -507,6 +745,7 @@ async function runUpload(row: QueueRow): Promise<void> {
     }
 
     const plan = await fetchPartPlan(row.attachmentId);
+    setStage(row, 2);
     await uploadMissingParts(row, plan, status.parts);
 
     // Re-read parts from S3 instead of trusting PUT response headers:
@@ -525,6 +764,7 @@ async function runUpload(row: QueueRow): Promise<void> {
       );
     }
 
+    setStage(row, 3);
     await api.post(
       `/api/v1/correspondences/${props.correspondenceId}/attachments/uploads/${row.attachmentId}/complete`,
       { parts },
@@ -532,6 +772,7 @@ async function runUpload(row: QueueRow): Promise<void> {
 
     // Bytes are in S3; only verification remains, on the server.
     row.phase = "processing";
+    setStage(row, 4);
     row.uploadProgress = 100;
     invalidate();
   } catch (error) {
@@ -553,6 +794,7 @@ async function runUpload(row: QueueRow): Promise<void> {
       row.error = describeUploadError(error);
       toast.error(row.error);
     }
+    syncUpload(row);
   } finally {
     row.controller = null;
   }
@@ -599,6 +841,7 @@ function addFiles(files: FileList | File[]): void {
         controller: null,
         retryable: false,
         uploadProgress: 0,
+        stage: 0,
       });
       continue;
     }
@@ -613,11 +856,12 @@ function addFiles(files: FileList | File[]): void {
         controller: null,
         retryable: false,
         uploadProgress: 0,
+        stage: 0,
       });
       continue;
     }
 
-    queue.value.push({
+    const row: QueueRow = {
       key,
       file,
       description: descriptionFromFilename(file.name),
@@ -626,6 +870,21 @@ function addFiles(files: FileList | File[]): void {
       attachmentId: null,
       controller: null,
       uploadProgress: 0,
+      stage: 0,
+    };
+    queue.value.push(row);
+    // Register the cancel callback up-front: the queue watcher only
+    // creates the store entry afterwards and preserves this callback.
+    uploadsStore.upsert({
+      key: row.key,
+      correspondenceId: props.correspondenceId,
+      attachmentId: null,
+      fileName: row.file.name,
+      description: row.description,
+      phase: row.phase,
+      stage: row.stage,
+      progress: row.uploadProgress,
+      cancel: () => cancelRow(row),
     });
   }
 }
@@ -655,6 +914,9 @@ const uploadingAll = ref(false);
 async function startAllUploads(): Promise<void> {
   if (uploadingAll.value || !canStartUpload.value) return;
   uploadingAll.value = true;
+  // From this press on, the whole selected batch belongs in the
+  // summary, not just the file currently transferring.
+  uploadsStore.setBatchStarted(props.correspondenceId, true);
   try {
     for (const row of [...queuedRows.value]) {
       if (row.phase !== "queued") continue;
@@ -662,15 +924,18 @@ async function startAllUploads(): Promise<void> {
     }
   } finally {
     uploadingAll.value = false;
+    uploadsStore.setBatchStarted(props.correspondenceId, false);
   }
 }
 
 async function retryRow(row: QueueRow): Promise<void> {
   if (row.phase !== "error" && row.phase !== "cancelled") return;
 
-  // A previous attempt that reached the server is cleared first (its
-  // multipart upload is aborted), so the retry starts from a clean
-  // attachment instead of resuming parts from a wedged transfer.
+  // A failed previous attempt is cleared first (its attachment row is
+  // deleted), so the retry starts from a clean attachment. An attempt
+  // the server still records as uploading is resumed instead: parts
+  // already in S3 are skipped and only the missing ones are sent, so
+  // a large file does not restart from zero after a late failure.
   if (row.attachmentId !== null) {
     const oldId = row.attachmentId;
     let serverStatus: AttachmentItem["status"] | null =
@@ -687,6 +952,7 @@ async function retryRow(row: QueueRow): Promise<void> {
           invalidate();
           row.error = null;
           row.uploadProgress = 0;
+          setStage(row, 0);
           row.phase = "queued";
           await runUpload(row);
           return;
@@ -701,29 +967,32 @@ async function retryRow(row: QueueRow): Promise<void> {
     }
     if (serverStatus === "processing") {
       row.phase = "processing";
+      setStage(row, 4);
       row.uploadProgress = 100;
       invalidate();
       return;
     }
 
-    try {
-      if (serverStatus === "failed") {
+    // Only a terminally failed attachment is discarded. An uploading
+    // (or unknown-status) attempt keeps its multipart upload so
+    // runUpload resumes with just the missing parts.
+    if (serverStatus === "failed") {
+      try {
         await api.delete(
           `/api/v1/correspondences/${props.correspondenceId}/attachments/${oldId}`,
         );
-      } else {
-        await cancelAttachmentUpload(props.correspondenceId, oldId);
+      } catch {
+        // The fresh attempt still proceeds; stale rows are cleaned up
+        // server-side by the upload watchdog.
       }
-    } catch {
-      // The fresh attempt still proceeds; stale rows are cleaned up
-      // server-side by the upload watchdog.
+      row.attachmentId = null;
+      invalidate();
     }
-    row.attachmentId = null;
-    invalidate();
   }
 
   row.error = null;
   row.uploadProgress = 0;
+  setStage(row, 0);
   row.phase = "queued";
   await runUpload(row);
 }
@@ -765,6 +1034,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
   if (attachmentId) {
     row.attachmentId = null;
   }
+  syncUpload(row);
 }
 </script>
 
@@ -778,14 +1048,67 @@ async function cancelRow(row: QueueRow): Promise<void> {
     </h3>
 
     <div
-      v-if="hasBackgroundProcessing"
+      v-if="sectionActiveItems.length"
+      class="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5"
       role="status"
-      class="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
+      aria-label="عمليات رفع جارية"
     >
-      <Info class="mt-0.5 size-4 shrink-0 text-primary" />
-      <p>
-        اكتمل رفع الملفات إلى التخزين — تتم المعالجة الأخيرة في الخلفية، ويمكنك
-        مغادرة هذه الصفحة.
+      <div class="flex items-center gap-2">
+        <Loader2 class="size-4 shrink-0 animate-spin text-primary" />
+        <p class="text-sm font-semibold">
+          جارٍ رفع المرفقات ({{ sectionActiveItems.length }})
+        </p>
+      </div>
+      <ul class="mt-2 space-y-2.5">
+        <li
+          v-for="item in sectionActiveItems"
+          :key="item.key"
+          class="flex items-start gap-2"
+        >
+          <div class="min-w-0 flex-1">
+            <p class="break-words text-xs font-medium">{{ item.fileName }}</p>
+            <p class="mt-0.5 text-[11px] text-muted-foreground">
+              {{ UPLOAD_STEPS[item.stage] ?? "" }}
+              <span v-if="item.phase === 'uploading'" dir="ltr"
+                >· {{ item.progress }}%</span
+              >
+            </p>
+            <div class="mt-1 h-1 overflow-hidden rounded-full bg-muted">
+              <div
+                class="h-full bg-primary transition-all"
+                :style="{ width: `${item.progress}%` }"
+              />
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            class="size-9 shrink-0"
+            :aria-label="`إلغاء رفع ${item.fileName}`"
+            title="إلغاء الرفع"
+            :disabled="cancellingUploadKey === item.key"
+            @click="cancelTrackedUpload(item.key)"
+          >
+            <X class="size-4 text-destructive" />
+          </Button>
+        </li>
+      </ul>
+      <WorkerDownAlert :show="showSectionWorkerAlert" />
+      <p
+        class="mt-2.5 flex items-start gap-1.5 border-t border-primary/20 pt-2 text-[11px] text-muted-foreground"
+      >
+        <AlertTriangle class="mt-px size-3.5 shrink-0 text-amber-600" />
+        <span v-if="hasSectionBrowserDependentUpload"
+          >لا تغلق هذه الصفحة حتى يكتمل الرفع — إغلاقها سيوقف نقل الملفات
+          الجارية.</span
+        >
+        <span v-else-if="hasSectionErrorUpload"
+          >تعذّر رفع بعض المرفقات — راجع القائمة لإعادة المحاولة أو الحذف.</span
+        >
+        <span v-else-if="!showSectionWorkerAlert"
+          >اكتمل نقل الملفات — تتم المعالجة الأخيرة على الخادم وستظهر جاهزة عند
+          اكتمالها.</span
+        >
       </p>
     </div>
 
@@ -894,7 +1217,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
                 canEditDescription ||
                 attachment.status === 'ready' ||
                 attachment.status === 'failed' ||
-                (canManage && attachment.status !== 'uploading')
+                canManage
               "
               class="flex w-full shrink-0 items-center justify-end gap-1.5 @md:w-auto @md:justify-start"
             >
@@ -910,7 +1233,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
                 v-if="
                   canEditDescription ||
                   attachment.status === 'ready' ||
-                  (canManage && attachment.status !== 'uploading')
+                  canManage
                 "
                 class="flex shrink-0 items-center gap-0.5"
               >
@@ -967,15 +1290,10 @@ async function cancelRow(row: QueueRow): Promise<void> {
                   <Pencil class="size-4" />
                 </Button>
                 <Button
-                  v-if="
-                    canManage &&
-                    (attachment.status === 'ready' ||
-                      attachment.status === 'failed' ||
-                      attachment.status === 'processing')
-                  "
+                  v-if="canManage"
                   variant="ghost"
                   size="icon"
-                  class="size-8 shrink-0"
+                  class="size-9 shrink-0"
                   aria-label="حذف المرفق"
                   title="حذف المرفق"
                   :disabled="deleteMutation.isPending.value"
@@ -1007,7 +1325,13 @@ async function cancelRow(row: QueueRow): Promise<void> {
         :class="compact ? 'px-2.5 py-2' : 'px-3 py-2.5'"
       >
         <div
-          v-if="row.phase !== 'queued' || isProcessingRow(row)"
+          v-if="
+            (row.phase !== 'queued' || isProcessingRow(row)) &&
+            !(
+              sectionActiveItems.length &&
+              (row.phase === 'uploading' || row.phase === 'processing')
+            )
+          "
           class="flex items-start gap-2"
         >
           <div class="min-w-0 flex-1">
@@ -1086,7 +1410,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
           <Button
             variant="ghost"
             size="icon"
-            class="size-8 shrink-0"
+            class="size-9 shrink-0"
             aria-label="إغلاق"
             title="إغلاق"
             @click="dismissRow(row.key)"
@@ -1095,27 +1419,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
           </Button>
         </div>
 
-        <div
-          v-if="row.phase === 'uploading'"
-          class="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          <div
-            class="h-full bg-primary transition-all"
-            :style="{ width: `${row.uploadProgress}%` }"
-          />
-        </div>
-
-        <div
-          v-if="isProcessingRow(row)"
-          class="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          <div
-            class="h-full bg-primary transition-all"
-            :style="{ width: `${serverProgressForRow(row)}%` }"
-          />
-        </div>
-
-        <div v-if="row.phase === 'error'" class="mt-2 flex items-center gap-2">
+        <div v-if="row.phase === 'error'" class="mt-2 flex flex-col items-start gap-2 @md:flex-row @md:items-center">
           <p class="min-w-0 flex-1 break-words text-sm text-destructive">
             {{ row.error }}
           </p>
@@ -1133,7 +1437,7 @@ async function cancelRow(row: QueueRow): Promise<void> {
         </div>
         <div
           v-else-if="row.phase === 'cancelled'"
-          class="mt-2 flex items-center gap-2"
+          class="mt-2 flex flex-col items-start gap-2 @md:flex-row @md:items-center"
         >
           <p class="min-w-0 flex-1 text-sm text-muted-foreground">
             تم إلغاء الرفع

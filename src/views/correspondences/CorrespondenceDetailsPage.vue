@@ -85,6 +85,7 @@ function relatedCardData(related: CorrespondenceSummaryRef): CorrespondenceCardD
     partyRefDate: related.party_ref_date ?? null,
     followerNames: (related.followers ?? []).map((follower) => follower.name),
     alertable: related.alertable ?? false,
+    incompleteAttachmentsCount: Number(related.incomplete_attachments_count ?? 0),
     pendingSteps: related.uncompleted_steps ?? [],
     stepsProgress: related.steps_progress,
   }

@@ -148,6 +148,7 @@ function cardData(correspondence: CorrespondenceItem): CorrespondenceCardData {
       (followerId) => followerNameById.value.get(followerId) ?? `#${followerId}`,
     ),
     alertable: correspondence.alertable,
+    incompleteAttachmentsCount: Number(correspondence.incomplete_attachments_count ?? 0),
     pendingSteps: correspondence.uncompleted_steps ?? [],
     stepsProgress: correspondence.steps_progress,
   }
@@ -169,6 +170,7 @@ function childCardData(child: CorrespondenceChildRef): CorrespondenceCardData {
     partyRefDate: child.party_ref_date,
     followerNames: child.followers.map((follower) => follower.name),
     alertable: child.alertable ?? false,
+    incompleteAttachmentsCount: Number(child.incomplete_attachments_count ?? 0),
     pendingSteps: child.uncompleted_steps ?? [],
     stepsProgress: child.steps_progress,
   }
@@ -243,6 +245,21 @@ const query = useInfiniteQuery({
   initialPageParam: 1,
   getNextPageParam: (lastPage) =>
     lastPage.meta.current_page < lastPage.meta.last_page ? lastPage.meta.current_page + 1 : undefined,
+  // Keep polling while any visible card has uncompleted attachments
+  // so its badge clears by itself once they finish on the server.
+  refetchInterval: (query) => {
+    const pages = query.state.data?.pages ?? []
+    const hasIncomplete = pages.some((page) =>
+      page.data.some(
+        (item) =>
+          Number(item.incomplete_attachments_count ?? 0) > 0 ||
+          (item.children ?? []).some(
+            (child) => Number(child.incomplete_attachments_count ?? 0) > 0,
+          ),
+      ),
+    )
+    return hasIncomplete ? 5000 : false
+  },
 })
 
 const correspondences = computed(() => query.data.value?.pages.flatMap((page) => page.data) ?? [])

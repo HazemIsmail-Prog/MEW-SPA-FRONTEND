@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertTriangle, ListFilter } from 'lucide-vue-next'
+import { AlertTriangle, ListFilter, Paperclip } from 'lucide-vue-next'
 import { computed } from 'vue'
 import Badge from '@/components/ui/badge/Badge.vue'
 import Button from '@/components/ui/button/Button.vue'
@@ -56,6 +56,14 @@ const hasStepsColumn = computed(
 
         <div class="flex flex-wrap items-start gap-2">
           <h3 class="min-w-0 flex-1 basis-48 break-words whitespace-pre-line text-lg font-bold leading-snug">{{ data.title }}</h3>
+          <span
+            v-if="(data.incompleteAttachmentsCount ?? 0) > 0"
+            class="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-600/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400"
+            title="مرفقات غير مكتملة: جارٍ رفعها أو التحقق منها، أو فشل رفعها"
+          >
+            <Paperclip class="size-3" />
+            مرفقات غير مكتملة ({{ data.incompleteAttachmentsCount }})
+          </span>
           <Badge v-if="data.alertable" variant="destructive" class="shrink-0 animate-pulse">
             <AlertTriangle class="size-3" />
             تنبيه متابعة

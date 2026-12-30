@@ -98,6 +98,12 @@ const workersQuery = useQuery({
 const status = computed(() => statusQuery.data.value ?? null)
 const workers = computed(() => workersQuery.data.value?.workers ?? [])
 const reservedJobs = computed(() => workersQuery.data.value?.reserved_jobs ?? [])
+
+// Jobs sitting in the table (waiting + reserved) that cannot move
+// while no worker is running.
+const pendingWorkCount = computed(
+  () => (status.value?.pending_jobs ?? 0) + (status.value?.reserved_jobs ?? 0),
+)
 const stuckAttachments = computed(() => workersQuery.data.value?.stuck_attachments ?? [])
 
 function invalidateQueue(): void {
@@ -358,6 +364,23 @@ function askResetAttachmentById(id: number, description: string | null): void {
             يوجد {{ status.workers }} عمال نشطون — المتوقع عامل واحد فقط. قد يؤدي تعدد العمال إلى تنفيذ
             المهمة نفسها مرتين. استخدم «إعادة تشغيل عامل واحد» لتوحيدهم في عامل واحد جديد.
           </p>
+        </div>
+
+        <div
+          v-if="status.workers === 0 && pendingWorkCount > 0"
+          role="alert"
+          class="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+        >
+          <AlertTriangle class="size-4 shrink-0 text-destructive" />
+          <p class="min-w-0 flex-1">
+            يوجد {{ pendingWorkCount }} مهمة في الطابور والعامل متوقف — لن تكتمل هذه المهام حتى يتم
+            تشغيل العامل.
+          </p>
+          <Button size="sm" class="min-h-11 shrink-0" :disabled="busy" @click="startMutation.mutate()">
+            <Loader2 v-if="startMutation.isPending.value" class="size-4 animate-spin" />
+            <Play v-else class="size-4" />
+            تشغيل العامل
+          </Button>
         </div>
 
         <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
