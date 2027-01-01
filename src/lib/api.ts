@@ -23,6 +23,32 @@ function resolveApiUrl(): string {
 
 export const apiUrl: string = resolveApiUrl()
 
+// Bearer token issued by the login endpoint. The production SPA and
+// API live on different registrable domains (custom frontend domain
+// vs. the *.hostingersite.com API host), where browsers neither send
+// SameSite=Lax session cookies cross-site nor let this origin's JS
+// read them — so the SPA authenticates with the token instead. On
+// same-site origins the token is sent alongside the cookie session.
+const AUTH_TOKEN_KEY = 'mew-auth-token'
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token)
+    else localStorage.removeItem(AUTH_TOKEN_KEY)
+  } catch {
+    // Storage unavailable (private mode/SSR): the in-memory session
+    // state is unaffected, requests simply fall back to cookies.
+  }
+}
+
 export const api = axios.create({
   baseURL: apiUrl,
   withCredentials: true,
@@ -89,6 +115,19 @@ api.interceptors.request.use(async (config) => {
     await fetchCsrfCookie()
   }
 
+  const authToken = getAuthToken()
+  if (authToken) {
+    const headers = config.headers as unknown as {
+      set?: (name: string, value: string) => void
+      [key: string]: unknown
+    }
+    if (headers && typeof headers.set === 'function') {
+      headers.set('Authorization', `Bearer ${authToken}`)
+    } else {
+      config.headers = { ...(config.headers as object), Authorization: `Bearer ${authToken}` } as unknown as AxiosRequestHeaders
+    }
+  }
+
   const xsrfToken = readXsrfToken()
   if (xsrfToken) {
     const headers = config.headers as unknown as {
@@ -117,8 +156,11 @@ api.interceptors.response.use(
       return api.request(config)
     }
 
-    if (status === 401 && unauthorizedHandler) {
-      unauthorizedHandler()
+    if (status === 401) {
+      // The stored token (if any) is expired/revoked; drop it so the
+      // next login starts clean.
+      setAuthToken(null)
+      unauthorizedHandler?.()
     }
 
     return Promise.reject(error)

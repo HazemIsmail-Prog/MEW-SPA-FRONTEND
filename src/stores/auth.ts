@@ -1,7 +1,30 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { api, fetchCsrfCookie } from '@/lib/api'
+import { api, fetchCsrfCookie, getAuthToken, setAuthToken } from '@/lib/api'
 import type { Single, User } from '@/types/api'
+
+// While impersonating in token mode, the original user's token is
+// stashed here so stopping can present it to the API (which revokes
+// it and issues a fresh one). Kept in sessionStorage so a closed tab
+// does not leave a spare admin token behind in localStorage.
+const IMPERSONATOR_TOKEN_KEY = 'mew-impersonator-token'
+
+function stashImpersonatorToken(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(IMPERSONATOR_TOKEN_KEY, token)
+    else sessionStorage.removeItem(IMPERSONATOR_TOKEN_KEY)
+  } catch {
+    // Storage unavailable: impersonation falls back to cookie mode.
+  }
+}
+
+function readImpersonatorToken(): string | null {
+  try {
+    return sessionStorage.getItem(IMPERSONATOR_TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
@@ -15,6 +38,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   function clear(): void {
     user.value = null
+    setAuthToken(null)
+    stashImpersonatorToken(null)
   }
 
   async function fetchMe(): Promise<void> {
@@ -36,25 +61,46 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(username: string, password: string, remember = false): Promise<User> {
     await fetchCsrfCookie(true)
-    const { data } = await api.post<Single<User>>('/api/v1/auth/login', {
+    const { data } = await api.post<Single<User> & { token?: string }>('/api/v1/auth/login', {
       username,
       password,
       remember,
     })
+    if (data.token) setAuthToken(data.token)
     user.value = data.data
     initialized.value = true
     return data.data
   }
 
   async function impersonate(userId: number): Promise<User> {
-    const { data } = await api.post<Single<User>>('/api/v1/auth/impersonate', { user_id: userId })
+    const currentToken = getAuthToken()
+    const { data } = await api.post<Single<User> & { token?: string }>('/api/v1/auth/impersonate', { user_id: userId })
+    if (data.token) {
+      // Token mode: stash our own token, then act with the target's.
+      stashImpersonatorToken(currentToken)
+      setAuthToken(data.token)
+    }
     user.value = data.data
     initialized.value = true
     return data.data
   }
 
   async function stopImpersonating(): Promise<User> {
-    const { data } = await api.post<Single<User>>('/api/v1/auth/stop-impersonating')
+    const impersonatorToken = readImpersonatorToken()
+    const { data } = await api.post<Single<User> & { token?: string }>(
+      '/api/v1/auth/stop-impersonating',
+      {},
+      impersonatorToken
+        ? { headers: { 'X-Impersonator-Token': impersonatorToken } }
+        : undefined,
+    )
+    stashImpersonatorToken(null)
+    if (data.token) {
+      // The API revoked both tokens and issued a fresh one for us.
+      setAuthToken(data.token)
+    } else if (impersonatorToken) {
+      setAuthToken(impersonatorToken)
+    }
     user.value = data.data
     initialized.value = true
     return data.data
