@@ -123,12 +123,13 @@ function collectItems(node: ChildNode, wrappers: HTMLElement[], out: BodyItem[])
   }
 }
 
-function buildPages(
+function buildPagesOnce(
   pristine: HTMLElement,
   scale: number,
   container: HTMLElement,
   footerHeight: number,
   cover: boolean,
+  lastPageIndex: number | null,
 ): { count: number; sheets: HTMLElement[] } {
   // Shrinking only tightens line heights (see the .shrunk rule); font sizes
   // themselves stay untouched.
@@ -212,7 +213,13 @@ function buildPages(
     const top = spacer
       ? spacer.offsetHeight + parseFloat(getComputedStyle(spacer).marginTop || '0')
       : 0
-    return PAGE_HEIGHT_PX - top - bottomReserve - FOOTER_SPACE_RESERVE_PX - SAFETY_PX
+    // The footer only renders on the last page, so once the last page
+    // is known, earlier pages should not reserve space for it —
+    // reserving it everywhere leaves a large blank band at the bottom
+    // of every non-last page. Unknown last page (first pass) keeps the
+    // conservative reserve on every page.
+    const footerReserve = lastPageIndex !== null && page.index < lastPageIndex ? 0 : bottomReserve
+    return PAGE_HEIGHT_PX - top - footerReserve - FOOTER_SPACE_RESERVE_PX - SAFETY_PX
   }
 
   function ensureBody(page: PageState): HTMLElement {
@@ -335,6 +342,22 @@ function buildPages(
     }
 
     if (current.hasItems && current.content.scrollHeight > available(current)) {
+      const pageAvailable = available(current)
+      const itemHeight = item.node.nodeType === 1 ? (item.node as HTMLElement).offsetHeight : 0
+
+      // A large block (e.g. the single long opening paragraph most
+      // letters use) that does not fit in the space remaining after
+      // the header must be split across the boundary, not moved
+      // wholesale to the next page — moving it leaves a header-only
+      // first page. Small blocks still move intact to the next page
+      // so short paragraphs are not broken up unnecessarily.
+      if (item.node.nodeType === 1 && itemHeight > pageAvailable * 0.4) {
+        target.removeChild(item.node)
+        pruneEmptyWrappers(current)
+        splitTextLeaf(item)
+        return
+      }
+
       const fromPage = current
       target.removeChild(item.node)
       pruneEmptyWrappers(fromPage)
@@ -387,6 +410,54 @@ function buildPages(
   })
 
   return { count: sheets.length, sheets }
+}
+
+// First pass reserves footer space on every page (conservative) to
+// learn the page count. Later passes give every page before the
+// known last one the full height budget, so non-last pages do not
+// end with a large blank band where the footer was reserved.
+// Rebuilds stop once the known last page matches the actual last
+// page; if the hint keeps oscillating around a boundary, fall back
+// to the conservative single pass so the footer can never overflow
+// the last sheet.
+function buildPages(
+  pristine: HTMLElement,
+  scale: number,
+  container: HTMLElement,
+  footerHeight: number,
+  cover: boolean,
+): { count: number; sheets: HTMLElement[] } {
+  let knownLastPage: number | null = null
+  let result = buildPagesOnce(pristine, scale, container, footerHeight, cover, null)
+
+  for (let guard = 0; guard < 4 && result.count > 1; guard++) {
+    const hint = result.count - 1
+    if (hint === knownLastPage) break
+    result.sheets.forEach((sheet) => sheet.remove())
+    knownLastPage = hint
+    result = buildPagesOnce(pristine, scale, container, footerHeight, cover, knownLastPage)
+  }
+
+  if (knownLastPage !== null && result.count - 1 !== knownLastPage) {
+    result.sheets.forEach((sheet) => sheet.remove())
+    result = buildPagesOnce(pristine, scale, container, footerHeight, cover, null)
+  }
+
+  appendPageCounters(result.sheets)
+
+  return result
+}
+
+// "صفحة X من Y" labels pinned to the bottom-left corner of every
+// sheet. Appended only after pagination has settled (final pass),
+// so counts never affect measurements.
+function appendPageCounters(sheets: HTMLElement[]): void {
+  sheets.forEach((sheet, index) => {
+    const counter = document.createElement('div')
+    counter.className = 'sheet-page-number'
+    counter.textContent = `صفحة ${index + 1} من ${sheets.length}`
+    sheet.appendChild(counter)
+  })
 }
 
 function buildForMode(
@@ -731,6 +802,7 @@ onBeforeUnmount(() => {
 }
 
 .letter-preview-page .sheet {
+  position: relative;
   width: 210mm;
   min-height: 297mm;
   margin: 24px auto;
@@ -740,6 +812,16 @@ onBeforeUnmount(() => {
   flex-direction: column;
   /* Default letter face; headings/receiver override with .font-sultanb. */
   font-family: 'Sultan Normal', sans-serif;
+}
+
+.letter-preview-page .sheet-page-number {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.5rem;
+  font-family: 'Sultan Normal', Tahoma, sans-serif;
+  font-size: 12px;
+  line-height: 1;
+  color: #6b7280;
 }
 
 .letter-preview-page .content-wrapper.shrunk,

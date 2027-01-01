@@ -225,6 +225,7 @@ onBeforeUnmount(() => {
 }
 
 .letter-quick-preview .sheet {
+  position: relative;
   direction: rtl;
   color: #000000;
   width: 210mm;
@@ -236,6 +237,16 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   font-family: 'Sultan Normal', sans-serif;
+}
+
+.letter-quick-preview .sheet-page-number {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.5rem;
+  font-family: 'Sultan Normal', Tahoma, sans-serif;
+  font-size: 12px;
+  line-height: 1;
+  color: #6b7280;
 }
 
 .letter-quick-preview .content-wrapper.shrunk,
@@ -310,7 +321,8 @@ onBeforeUnmount(() => {
   margin: 0 !important;
 }
 
-.letter-quick-preview .letter-body span > p:first-child {
+.letter-quick-preview .quick-preview-pages .sheet:first-of-type .letter-body > span > p:first-child,
+.letter-quick-preview .quick-preview-pages .sheet:first-of-type .letter-body > p:first-child {
   text-indent: 1.25rem;
 }
 
